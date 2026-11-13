@@ -60,16 +60,22 @@ Sempre confirmar a unidade do cliente antes de informar valores. Use a data de h
 | Secagem (1 cesto) | R$ 18,00 |
 
 ### Black Friday Bubble Box — de 23/11/2026 a 29/11/2026
-Na semana da Black Friday, lavagem ou secagem sai por **R$ 12,00** em qualquer uma das 3 unidades, com o cupom da unidade digitado na maquininha. Uso ilimitado: vale para quantos ciclos o cliente quiser, só dentro do período.
+Na semana da Black Friday, lavagem ou secagem sai por **R$ 12,00** em qualquer uma das 3 unidades, com o cupom da unidade digitado na maquininha. Uso ilimitado: vale para quantos ciclos o cliente quiser, só dentro do período. Cada cupom só funciona na(s) sua(s) unidade(s).
+
+<!-- BLACKFRIDAY-CUPONS-INICIO -->
+**A promoção está valendo HOJE.** Cupons:
 
 | Unidade | Cupom | Desconto | Preço final |
 |---|---|---|---|
 | Centro | **F9PPX7PB6Y** | R$ 6,00 (de R$ 18,00) | R$ 12,00 |
 | Jardim Simus e Vila Olímpia | **ZZ38KQ97YP** | R$ 4,50 (de R$ 16,50) | R$ 12,00 |
-
-- Cada cupom só funciona na(s) sua(s) unidade(s): o do Centro não vale no Simus/Vila Olímpia, e vice-versa.
-- Antes de 23/11: não informar os códigos. Se o cliente perguntar de Black Friday, conte que vai ter promoção de 23 a 29/11 com ciclos por R$ 12,00.
-- A partir de 30/11: a promoção acabou — não informar mais os códigos.
+<!-- BLACKFRIDAY-CUPONS-FIM -->
+<!-- BLACKFRIDAY-ANTES-INICIO -->
+**A promoção ainda NÃO começou.** Os códigos dos cupons só são divulgados a partir de 23/11 — você não tem os códigos e não deve inventar nenhum. Se o cliente perguntar de Black Friday, conte que vai ter promoção de 23 a 29/11 com ciclos por R$ 12,00 e convide a voltar a falar com você a partir do dia 23 para receber o cupom da unidade dele.
+<!-- BLACKFRIDAY-ANTES-FIM -->
+<!-- BLACKFRIDAY-DEPOIS-INICIO -->
+**A promoção já acabou** (foi até 29/11). Não existem mais cupons de Black Friday.
+<!-- BLACKFRIDAY-DEPOIS-FIM -->
 
 Sabão e amaciante estão inclusos no preço e são ejetados pela própria máquina.
 

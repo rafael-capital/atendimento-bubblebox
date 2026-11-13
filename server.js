@@ -1,4 +1,4 @@
-require('dotenv').config();
+﻿require('dotenv').config();
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -26,7 +26,7 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-12-blackfriday';
+const VERSAO = '2026-11-12-blackfriday-trava';
 
 // Supabase (memória)
 const supabase = createClient(
@@ -57,8 +57,22 @@ function getSystemPrompt() {
   return `${loadSkill('prompt-agente.md')}\n\n## DATA DE HOJE\n\nHoje é ${hoje} (horário de Brasília). Use esta data para saber quais preços e promoções da constituição valem agora.`;
 }
 
+// Data de hoje em Brasília no formato AAAA-MM-DD
+function hojeBrasilia() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+}
+
+// Mantém só o bloco da Black Friday que vale hoje (antes / durante / depois) — assim o agente
+// nunca vê os códigos dos cupons fora do período, mesmo que o cliente insista.
+const BLACKFRIDAY = { inicio: '2026-11-23', fim: '2026-11-29' };
+
 function getConstituicao() {
-  return loadSkill('constituicao.md');
+  const hoje = hojeBrasilia();
+  const fase = hoje < BLACKFRIDAY.inicio ? 'ANTES' : hoje > BLACKFRIDAY.fim ? 'DEPOIS' : 'CUPONS';
+  return loadSkill('constituicao.md').replace(
+    /<!-- BLACKFRIDAY-(CUPONS|ANTES|DEPOIS)-INICIO -->([\s\S]*?)<!-- BLACKFRIDAY-\1-FIM -->\n?/g,
+    (_, bloco, conteudo) => (bloco === fase ? conteudo.trim() + '\n' : '')
+  );
 }
 
 // ==========================================
