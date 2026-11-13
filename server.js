@@ -26,7 +26,7 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-10-10-fechamento';
+const VERSAO = '2026-11-12-blackfriday';
 
 // Supabase (memória)
 const supabase = createClient(
@@ -50,7 +50,11 @@ function loadSkill(filename) {
 
 // O prompt é relido a cada mensagem — edite, salve, e o efeito aparece na próxima resposta
 function getSystemPrompt() {
-  return loadSkill('prompt-agente.md');
+  // Data de hoje no horário de Brasília — o agente precisa dela pra promoções com prazo
+  const hoje = new Date().toLocaleDateString('pt-BR', {
+    timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric',
+  });
+  return `${loadSkill('prompt-agente.md')}\n\n## DATA DE HOJE\n\nHoje é ${hoje} (horário de Brasília). Use esta data para saber quais preços e promoções da constituição valem agora.`;
 }
 
 function getConstituicao() {
