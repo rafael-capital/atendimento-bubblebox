@@ -28,6 +28,13 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
 const VERSAO = '2026-11-27-itavuvu-reaberta';
 
+// Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
+const ultimosErros = [];
+function anotarErro(onde, err) {
+  ultimosErros.unshift({ quando: new Date().toISOString(), onde, erro: String((err && err.message) || err).slice(0, 200) });
+  ultimosErros.length = Math.min(ultimosErros.length, 10);
+}
+
 // Supabase (memória)
 const supabase = createClient(
   process.env.SUPABASE_URL,
