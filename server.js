@@ -26,7 +26,7 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-27-itavuvu-trava';
+const VERSAO = '2026-11-27-texto-completo';
 
 // Supabase (memória)
 const supabase = createClient(
@@ -51,10 +51,13 @@ function loadSkill(filename) {
 // O prompt é relido a cada mensagem — edite, salve, e o efeito aparece na próxima resposta
 function getSystemPrompt() {
   // Data de hoje no horário de Brasília — o agente precisa dela pra promoções com prazo
-  const hoje = new Date().toLocaleDateString('pt-BR', {
+  const fmt = (d) => d.toLocaleDateString('pt-BR', {
     timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric',
   });
-  return `${loadSkill('prompt-agente.md')}\n\n## DATA DE HOJE\n\nHoje é ${hoje} (horário de Brasília). Use esta data para saber quais preços e promoções da constituição valem agora.`;
+  const agora = new Date();
+  const hoje = fmt(agora);
+  const amanha = fmt(new Date(agora.getTime() + 24 * 3600e3));
+  return `${loadSkill('prompt-agente.md')}\n\n## DATA DE HOJE\n\nHoje é ${hoje} (horário de Brasília). Amanhã será ${amanha}. Use estas datas para saber quais preços e promoções da constituição valem agora — e só diga "hoje" ou "amanhã" se a data bater exatamente.`;
 }
 
 // Data de hoje em Brasília no formato AAAA-MM-DD
@@ -501,6 +504,9 @@ async function chat(clientId, userMessage) {
   // 5. Loop de ferramentas — o modelo pode chamar ferramentas várias vezes
   let response;
   let maxIterations = 5; // segurança
+  // Texto que o modelo escreve ANTES de chamar uma ferramenta (ex.: "a unidade está fechada")
+  // — antes se perdia; agora entra na resposta final.
+  const textosAntes = [];
 
   while (maxIterations > 0) {
     maxIterations--;
@@ -518,7 +524,8 @@ async function chat(clientId, userMessage) {
 
     // Se o modelo terminou (não quer usar ferramenta)
     if (choice.finish_reason === 'stop' || !choice.message.tool_calls) {
-      const assistantMessage = choice.message.content || '';
+      const assistantMessage = [...textosAntes, choice.message.content || '']
+        .map((t) => t.trim()).filter(Boolean).join('\n\n');
 
       // 6. Salvar resposta do agente
       await saveMessage(conversation.id, 'assistant', assistantMessage);
@@ -528,6 +535,7 @@ async function chat(clientId, userMessage) {
     }
 
     // Se o modelo quer usar ferramenta(s)
+    if (choice.message.content && choice.message.content.trim()) textosAntes.push(choice.message.content);
     messages.push(choice.message); // adiciona a mensagem com tool_calls
 
     for (const toolCall of choice.message.tool_calls) {
