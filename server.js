@@ -26,7 +26,7 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-27-texto-completo';
+const VERSAO = '2026-11-27-ajustes-finais';
 
 // Supabase (memória)
 const supabase = createClient(
@@ -74,7 +74,16 @@ function getConstituicao() {
   const fase = hoje < BLACKFRIDAY.inicio ? 'ANTES' : hoje > BLACKFRIDAY.fim ? 'DEPOIS' : 'CUPONS';
   return loadSkill('constituicao.md').replace(
     /<!-- BLACKFRIDAY-(CUPONS|ANTES|DEPOIS)-INICIO -->([\s\S]*?)<!-- BLACKFRIDAY-\1-FIM -->\n?/g,
-    (_, bloco, conteudo) => (bloco === fase ? conteudo.trim() + '\n' : '')
+    (_, bloco, conteudo) => {
+      if (bloco !== fase) return '';
+      if (fase !== 'CUPONS') return conteudo.trim() + '\n';
+      // Dias até o fim, calculados aqui — o modelo errava a conta ("até amanhã" num dia 27)
+      const dias = Math.round((Date.parse(BLACKFRIDAY.fim) - Date.parse(hoje)) / 864e5);
+      const quando = dias === 0 ? 'HOJE é o último dia da promoção (29/11).'
+        : dias === 1 ? 'A promoção termina AMANHÃ, domingo 29/11.'
+        : `A promoção termina em ${dias} dias, no domingo 29/11 (não diga "amanhã").`;
+      return conteudo.trim() + '\n\n' + quando + '\n';
+    }
   );
 }
 
