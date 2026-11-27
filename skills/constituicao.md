@@ -24,7 +24,10 @@ Funcionamento padrão: o cliente mede as roupas no cesto, escolhe o ciclo na má
 - **Secagem:** R$ 16,50
 - **Wi-Fi:** Rede BUBBLEBOX / Senha: Bubblebox1
 
-### Unidade 3 — Vila Olímpia
+### Unidade 3 — Vila Olímpia (Av. Itavuvu)
+> ⚠️ **FECHADA TEMPORARIAMENTE (desde 27/11/2026).** A porta de rolo travou na noite de 26/11. A manutenção já foi acionada e a unidade reabre o mais breve possível — ainda não há data. Não informe previsão de reabertura.
+> Para quem quiser lavar agora: indique a unidade **Jardim Simus** ou a **Centro**, onde a Black Friday continua valendo (cupons na seção Black Friday abaixo).
+
 - **Endereço:** Av. Itavuvu, 339, Vila Olímpia, Sorocaba - SP, 18075-042
 - **Lavagem:** R$ 16,50
 - **Secagem:** R$ 16,50
