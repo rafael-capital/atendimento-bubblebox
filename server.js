@@ -26,7 +26,14 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-27-negrito-e-nova-tentativa';
+const VERSAO = '2026-11-27-erros-anotados';
+
+// Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
+const ultimosErros = [];
+function anotarErro(onde, err) {
+  ultimosErros.unshift({ quando: new Date().toISOString(), onde, erro: String((err && err.message) || err).slice(0, 200) });
+  ultimosErros.length = Math.min(ultimosErros.length, 10);
+}
 
 // Supabase (memória)
 const supabase = createClient(
@@ -528,13 +535,22 @@ async function chat(clientId, userMessage) {
       tool_choice: 'auto',
       max_tokens: 1024,
     };
+    // O OpenRouter às vezes responde "ok" mas sem conteúdo (choices vazio) — conta como falha
+    const chamarIA = async () => {
+      const r = await openai.chat.completions.create(pedido);
+      if (!r || !Array.isArray(r.choices) || !r.choices.length || !r.choices[0].message) {
+        throw new Error(`IA respondeu sem conteúdo: ${JSON.stringify((r && r.error) || r || {}).slice(0, 200)}`);
+      }
+      return r;
+    };
     try {
-      response = await openai.chat.completions.create(pedido);
+      response = await chamarIA();
     } catch (err) {
       // Falha passageira do serviço de IA: tenta de novo uma vez antes de desistir
       console.error('⚠️  IA falhou, tentando de novo em 2s:', err.status || '', err.message);
+      anotarErro('ia (1ª tentativa)', err);
       await new Promise((r) => setTimeout(r, 2000));
-      response = await openai.chat.completions.create(pedido);
+      response = await chamarIA();
     }
 
     const choice = response.choices[0];
@@ -609,6 +625,7 @@ app.post('/chat', async (req, res) => {
     res.json({ reply });
   } catch (err) {
     console.error('❌ Erro no chat:', err);
+    anotarErro('chat', err);
     res.status(500).json({ error: 'Erro interno. Tente novamente.' });
   }
 });
@@ -683,6 +700,7 @@ app.post('/waha/webhook', async (req, res) => {
     if (messageBody) receberDoCliente(clientId, messageBody);
   } catch (err) {
     console.error('❌ Erro no webhook WAHA:', err);
+    anotarErro('whatsapp', err);
     if (!res.headersSent) {
       res.status(500).send('Error');
     }
@@ -985,7 +1003,7 @@ app.post('/fechamento/teste', async (req, res) => {
 
 // Health check
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, erros: ultimosErros, timestamp: new Date().toISOString() });
 });
 
 // ==========================================
