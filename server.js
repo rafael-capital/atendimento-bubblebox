@@ -26,14 +26,7 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-27-erros-anotados';
-
-// Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
-const ultimosErros = [];
-function anotarErro(onde, err) {
-  ultimosErros.unshift({ quando: new Date().toISOString(), onde, erro: String((err && err.message) || err).slice(0, 200) });
-  ultimosErros.length = Math.min(ultimosErros.length, 10);
-}
+const VERSAO = '2026-11-27-itavuvu-reaberta';
 
 // Supabase (memória)
 const supabase = createClient(
@@ -109,10 +102,10 @@ const UNIDADES = {
 };
 
 // Unidade fechada temporariamente: o agente NÃO recebe o status das máquinas dela (estão ligadas,
-// aparecem "livres" e ele mandaria o cliente ir lá). Para reabrir, apague a linha da unidade.
-const UNIDADES_FECHADAS = {
-  '3': 'UNIDADE FECHADA TEMPORARIAMENTE (porta de rolo travada desde a noite de 26/11/2026; manutenção acionada, reabre o mais breve possível, sem data). NÃO diga que há máquina livre nem convide o cliente a ir lá. Indique o Jardim Simus ou o Centro.',
-};
+// aparecem "livres" e ele mandaria o cliente ir lá). Para fechar, inclua a linha da unidade, ex.:
+//   '3': 'UNIDADE FECHADA TEMPORARIAMENTE (motivo...). NÃO diga que há máquina livre. Indique o Jardim Simus ou o Centro.',
+// Para reabrir, apague a linha. (Vila Olímpia reaberta após a porta de rolo travada de 26/11/2026.)
+const UNIDADES_FECHADAS = {};
 
 // Aliases para o modelo encontrar a unidade pelo nome
 const ALIASES = {
