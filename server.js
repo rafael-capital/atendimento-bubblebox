@@ -26,7 +26,7 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-27-itavuvu-fechada';
+const VERSAO = '2026-11-27-itavuvu-trava';
 
 // Supabase (memória)
 const supabase = createClient(
@@ -89,6 +89,12 @@ const UNIDADES = {
   '3': { id: 2739, nome: 'Vila Olímpia — Av. Itavuvu' },
 };
 
+// Unidade fechada temporariamente: o agente NÃO recebe o status das máquinas dela (estão ligadas,
+// aparecem "livres" e ele mandaria o cliente ir lá). Para reabrir, apague a linha da unidade.
+const UNIDADES_FECHADAS = {
+  '3': 'UNIDADE FECHADA TEMPORARIAMENTE (porta de rolo travada desde a noite de 26/11/2026; manutenção acionada, reabre o mais breve possível, sem data). NÃO diga que há máquina livre nem convide o cliente a ir lá. Indique o Jardim Simus ou o Centro.',
+};
+
 // Aliases para o modelo encontrar a unidade pelo nome
 const ALIASES = {
   centro: '1', penha: '1',
@@ -134,6 +140,8 @@ async function consultarVMLav(unidadeInput) {
       : Object.values(UNIDADES);
 
     const resultado = unidadesParaFiltrar.map((u) => {
+      const fechada = Object.entries(UNIDADES_FECHADAS).find(([num]) => UNIDADES[num] === u);
+      if (fechada) return { unidade: u.nome, situacao: fechada[1] };
       const maqsUnidade = maquinas.filter((m) => m.idLavanderia === u.id);
       const lavadoras = maqsUnidade.filter((m) => m.tipo === 'LAVAGEM');
       const secadoras = maqsUnidade.filter((m) => m.tipo === 'SECAGEM');
