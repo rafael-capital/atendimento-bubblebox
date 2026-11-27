@@ -26,7 +26,7 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-27-ajustes-finais';
+const VERSAO = '2026-11-27-negrito-e-nova-tentativa';
 
 // Supabase (memória)
 const supabase = createClient(
@@ -520,21 +520,31 @@ async function chat(clientId, userMessage) {
   while (maxIterations > 0) {
     maxIterations--;
 
-    response = await openai.chat.completions.create({
+    const pedido = {
       model: AI_MODEL,
       ...AI_EXTRA,
       messages: messages,
       tools: tools,
       tool_choice: 'auto',
       max_tokens: 1024,
-    });
+    };
+    try {
+      response = await openai.chat.completions.create(pedido);
+    } catch (err) {
+      // Falha passageira do serviço de IA: tenta de novo uma vez antes de desistir
+      console.error('⚠️  IA falhou, tentando de novo em 2s:', err.status || '', err.message);
+      await new Promise((r) => setTimeout(r, 2000));
+      response = await openai.chat.completions.create(pedido);
+    }
 
     const choice = response.choices[0];
 
     // Se o modelo terminou (não quer usar ferramenta)
     if (choice.finish_reason === 'stop' || !choice.message.tool_calls) {
       const assistantMessage = [...textosAntes, choice.message.content || '']
-        .map((t) => t.trim()).filter(Boolean).join('\n\n');
+        .map((t) => t.trim()).filter(Boolean).join('\n\n')
+        // Negrito do WhatsApp é *um* asterisco; **dois** aparecem sobrando na tela do cliente
+        .replace(/\*\*([^*\n]+)\*\*/g, '*$1*');
 
       // 6. Salvar resposta do agente
       await saveMessage(conversation.id, 'assistant', assistantMessage);
