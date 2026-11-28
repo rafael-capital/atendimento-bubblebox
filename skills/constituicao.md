@@ -59,6 +59,8 @@ Sempre confirmar a unidade do cliente antes de informar valores. Use a data de h
 | Lavagem (1 cesto) | R$ 18,00 |
 | Secagem (1 cesto) | R$ 18,00 |
 
+Se o cliente perguntar quanto fica depois da Black Friday no Jardim Simus ou na Vila Olímpia: dia 30/11 ainda é R$ 16,50 e, a partir de 01/12, passa a R$ 18,00. Nunca diga só "volta a ser R$ 16,50".
+
 ### Black Friday Bubble Box — de 23/11/2026 a 29/11/2026
 Na semana da Black Friday, lavagem ou secagem sai por **R$ 12,00** em qualquer uma das 3 unidades, com o cupom da unidade digitado na maquininha. Uso ilimitado: vale para quantos ciclos o cliente quiser, só dentro do período. Cada cupom só funciona na(s) sua(s) unidade(s).
 
