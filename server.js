@@ -26,7 +26,7 @@ const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
 // Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
 // max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
 const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-28-preco-pos-black';
+const VERSAO = '2026-11-28-origem-pos-preco';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -56,7 +56,7 @@ function loadSkill(filename) {
 }
 
 // O prompt é relido a cada mensagem — edite, salve, e o efeito aparece na próxima resposta
-function getSystemPrompt() {
+function getSystemPrompt(conversation) {
   // Data de hoje no horário de Brasília — o agente precisa dela pra promoções com prazo
   const fmt = (d) => d.toLocaleDateString('pt-BR', {
     timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric',
@@ -64,7 +64,15 @@ function getSystemPrompt() {
   const agora = new Date();
   const hoje = fmt(agora);
   const amanha = fmt(new Date(agora.getTime() + 24 * 3600e3));
-  return `${loadSkill('prompt-agente.md')}\n\n## DATA DE HOJE\n\nHoje é ${hoje} (horário de Brasília). Amanhã será ${amanha}. Use estas datas para saber quais preços e promoções da constituição valem agora — e só diga "hoje" ou "amanhã" se a data bater exatamente.`;
+
+  // Origem do lead (pedido do Rafael em 28/11): o código diz se já sabemos de onde o cliente
+  // veio, pra ele perguntar logo depois do preço — e nunca perguntar duas vezes.
+  const origem = conversation && conversation.origem_lead;
+  const blocoOrigem = origem
+    ? `Este cliente JÁ contou como conheceu a Bubble Box (${origem}). Não pergunte de novo.`
+    : `Ainda NÃO sabemos como este cliente conheceu a Bubble Box. Na resposta em que você passar o preço (ou explicar como funciona), termine com a pergunta "Ah, e me conta: como você conheceu a Bubble Box? 💙" — na mesma mensagem, depois do preço. Quando ele responder, registre com registrar_origem_lead. Se for problema com máquina, nota fiscal ou reclamação, não pergunte.`;
+
+  return `${loadSkill('prompt-agente.md')}\n\n## DATA DE HOJE\n\nHoje é ${hoje} (horário de Brasília). Amanhã será ${amanha}. Use estas datas para saber quais preços e promoções da constituição valem agora — e só diga "hoje" ou "amanhã" se a data bater exatamente.\n\n## ORIGEM DO CLIENTE\n\n${blocoOrigem}`;
 }
 
 // Data de hoje em Brasília no formato AAAA-MM-DD
@@ -510,7 +518,7 @@ async function chat(clientId, userMessage) {
 
   // 4. Montar mensagens para o modelo
   const messages = [
-    { role: 'system', content: getSystemPrompt() },
+    { role: 'system', content: getSystemPrompt(conversation) },
     ...history.map((msg) => ({
       role: msg.role === 'humano' ? 'assistant' : msg.role,
       content: msg.content,
