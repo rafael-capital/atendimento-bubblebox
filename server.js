@@ -2,7 +2,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
-const OpenAI = require('openai');
+const Anthropic = require('@anthropic-ai/sdk').default;
 const { createClient } = require('@supabase/supabase-js');
 
 // ==========================================
@@ -15,18 +15,28 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const PORT = process.env.PORT || 3000;
 
-// OpenRouter (API compatível com OpenAI)
-const openai = new OpenAI({
-  apiKey: process.env.OPENROUTER_API_KEY,
-  baseURL: 'https://openrouter.ai/api/v1',
-});
+// O Claude pela API da Anthropic (a mesma chave do Marcos e da Bruna, em ANTHROPIC_API_KEY).
+// Até 12/2026 ia pelo OpenRouter; o AI_MODEL antigo (formato do OpenRouter) não é mais lido.
+const claude = new Anthropic();
+const AI_MODEL = process.env.MODELO_AGENTE || 'claude-sonnet-5-5';
+// Esforço do raciocínio: atendimento de lavanderia é simples, então o mínimo (low | medium | high)
+const ESFORCO = process.env.ESFORCO_AGENTE || 'low';
 
-const AI_MODEL = process.env.AI_MODEL || 'anthropic/claude-sonnet-4';
-
-// Sonnet 5 pensa antes de responder por padrão: custa mais, demora mais e pode estourar o
-// max_tokens (resposta cortada). Atendimento de lavanderia não precisa disso — desligado.
-const AI_EXTRA = AI_MODEL.includes('sonnet-5') ? { reasoning: { enabled: false } } : {};
-const VERSAO = '2026-11-28-origem-pos-preco';
+// Uma chamada ao Claude. Recusa por segurança: a própria API tenta de novo num modelo reserva.
+function perguntarClaude({ system, messages, tools, maxTokens }) {
+  return claude.beta.messages.create({
+    model: AI_MODEL,
+    max_tokens: maxTokens, // inclui o raciocínio
+    output_config: { effort: ESFORCO },
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    system,
+    messages,
+    ...(tools ? { tools } : {}),
+  });
+}
+const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+const VERSAO = '2026-12-09-claude-api';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -209,20 +219,13 @@ async function gerarResumoConversa(mensagens) {
       .map((m) => `${{ user: 'Cliente', humano: 'Rafael' }[m.role] || 'Super Bubble'}: ${m.content}`)
       .join('\n');
 
-    const response = await openai.chat.completions.create({
-      model: AI_MODEL,
-      ...AI_EXTRA,
-      messages: [
-        {
-          role: 'system',
-          content: 'Você é um assistente interno. Gere um resumo executivo de 2-3 linhas da conversa abaixo, focando no que o cliente precisa e qual o motivo da transferência. Seja direto e objetivo. Não use emojis.',
-        },
-        { role: 'user', content: historicoTexto },
-      ],
-      max_tokens: 200,
+    const response = await perguntarClaude({
+      system: 'Você é um assistente interno. Gere um resumo executivo de 2-3 linhas da conversa abaixo, focando no que o cliente precisa e qual o motivo da transferência. Seja direto e objetivo. Não use emojis.',
+      messages: [{ role: 'user', content: historicoTexto || '(conversa vazia)' }],
+      maxTokens: 2000,
     });
 
-    return response.choices[0]?.message?.content || 'Resumo indisponível.';
+    return (response.stop_reason !== 'refusal' && textoDa(response)) || 'Resumo indisponível.';
   } catch (err) {
     console.error('⚠️  Erro ao gerar resumo:', err.message);
     return 'Não foi possível gerar o resumo da conversa.';
@@ -400,6 +403,13 @@ const tools = [
   },
 ];
 
+// As mesmas ferramentas no formato da API da Anthropic
+const toolsClaude = tools.map((t) => ({
+  name: t.function.name,
+  description: t.function.description,
+  input_schema: t.function.parameters,
+}));
+
 // Executar uma ferramenta (conversationId e clientId necessários para transferir_humano)
 async function executeTool(name, args, conversationId, clientId) {
   switch (name) {
@@ -516,14 +526,13 @@ async function chat(clientId, userMessage) {
   // 3. Carregar histórico (últimas 20 mensagens)
   const history = await loadMessages(conversation.id);
 
-  // 4. Montar mensagens para o modelo
-  const messages = [
-    { role: 'system', content: getSystemPrompt(conversation) },
-    ...history.map((msg) => ({
-      role: msg.role === 'humano' ? 'assistant' : msg.role,
-      content: msg.content,
-    })),
-  ];
+  // 4. Montar mensagens para o modelo (o Claude exige começar pela fala do cliente e não aceita fala vazia;
+  // falas seguidas do mesmo lado ele junta sozinho)
+  const system = getSystemPrompt(conversation);
+  const messages = history
+    .filter((msg) => msg.content && String(msg.content).trim())
+    .map((msg) => ({ role: msg.role === 'humano' ? 'assistant' : msg.role, content: String(msg.content) }));
+  while (messages.length && messages[0].role !== 'user') messages.shift();
 
   // 5. Loop de ferramentas — o modelo pode chamar ferramentas várias vezes
   let response;
@@ -535,40 +544,29 @@ async function chat(clientId, userMessage) {
   while (maxIterations > 0) {
     maxIterations--;
 
-    const pedido = {
-      model: AI_MODEL,
-      ...AI_EXTRA,
-      messages: messages,
-      tools: tools,
-      tool_choice: 'auto',
-      max_tokens: 1024,
-    };
-    // O OpenRouter às vezes responde "ok" mas sem conteúdo (choices vazio) — conta como falha
-    const chamarIA = async () => {
-      const r = await openai.chat.completions.create(pedido);
-      if (!r || !Array.isArray(r.choices) || !r.choices.length || !r.choices[0].message) {
-        throw new Error(`IA respondeu sem conteúdo: ${JSON.stringify((r && r.error) || r || {}).slice(0, 200)}`);
-      }
-      return r;
-    };
+    // O SDK da Anthropic já tenta de novo sozinho em falha passageira (2 vezes)
     try {
-      response = await chamarIA();
+      response = await perguntarClaude({ system, messages, tools: toolsClaude, maxTokens: 4000 });
     } catch (err) {
-      // Falha passageira do serviço de IA: tenta de novo uma vez antes de desistir
-      console.error('⚠️  IA falhou, tentando de novo em 2s:', err.status || '', err.message);
-      anotarErro('ia (1ª tentativa)', err);
-      await new Promise((r) => setTimeout(r, 2000));
-      response = await chamarIA();
+      anotarErro('ia', err);
+      throw err;
     }
 
-    const choice = response.choices[0];
+    if (response.stop_reason === 'refusal') {
+      anotarErro('ia', `o modelo recusou (${response.stop_details?.category || 'sem categoria'})`);
+      return 'Desculpe, estou com dificuldade para processar. Pode repetir?';
+    }
+
+    const textoAgora = textoDa(response);
 
     // Se o modelo terminou (não quer usar ferramenta)
-    if (choice.finish_reason === 'stop' || !choice.message.tool_calls) {
-      const assistantMessage = [...textosAntes, choice.message.content || '']
+    if (response.stop_reason !== 'tool_use') {
+      if (response.stop_reason === 'max_tokens') anotarErro('ia', 'resposta cortada pelo limite de tamanho');
+      const assistantMessage = [...textosAntes, textoAgora]
         .map((t) => t.trim()).filter(Boolean).join('\n\n')
         // Negrito do WhatsApp é *um* asterisco; **dois** aparecem sobrando na tela do cliente
         .replace(/\*\*([^*\n]+)\*\*/g, '*$1*');
+      if (!assistantMessage) return 'Desculpe, estou com dificuldade para processar. Pode repetir?';
 
       // 6. Salvar resposta do agente
       await saveMessage(conversation.id, 'assistant', assistantMessage);
@@ -578,24 +576,26 @@ async function chat(clientId, userMessage) {
     }
 
     // Se o modelo quer usar ferramenta(s)
-    if (choice.message.content && choice.message.content.trim()) textosAntes.push(choice.message.content);
-    messages.push(choice.message); // adiciona a mensagem com tool_calls
+    if (textoAgora) textosAntes.push(textoAgora);
+    messages.push({ role: 'assistant', content: response.content });
 
-    for (const toolCall of choice.message.tool_calls) {
-      const toolName = toolCall.function.name;
-      const toolArgs = JSON.parse(toolCall.function.arguments || '{}');
+    const resultados = [];
+    for (const toolCall of response.content.filter((b) => b.type === 'tool_use')) {
+      const toolName = toolCall.name;
+      const toolArgs = toolCall.input || {};
 
       console.log(`🔧 Ferramenta: ${toolName}`, toolArgs);
 
       const toolResult = await executeTool(toolName, toolArgs, conversation.id, clientId);
 
-      messages.push({
-        role: 'tool',
-        tool_call_id: toolCall.id,
+      resultados.push({
+        type: 'tool_result',
+        tool_use_id: toolCall.id,
         content: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult),
       });
     }
-    // Volta pro while — o modelo recebe o resultado da ferramenta e pensa de novo
+    // todos os resultados juntos numa só mensagem; volta pro while e o modelo pensa de novo
+    messages.push({ role: 'user', content: resultados });
   }
 
   // Segurança: se saiu do loop sem resposta
@@ -1027,7 +1027,8 @@ app.listen(PORT, () => {
   console.log('');
   console.log(`✅ Servidor rodando em http://localhost:${PORT}`);
   console.log(`🧪 Sandbox de teste: http://localhost:${PORT}`);
-  console.log(`🧠 Modelo: ${AI_MODEL}`);
+  console.log(`🧠 Modelo: ${AI_MODEL} (esforço ${ESFORCO})`);
+  if (!process.env.ANTHROPIC_API_KEY) console.log("ATENÇÃO: falta ANTHROPIC_API_KEY");
   console.log(`💾 Supabase: ${process.env.SUPABASE_URL ? 'conectado' : '⚠️  não configurado'}`);
   console.log(`🏭 VMLav: ${VMLAV_KEY ? 'conectado' : '⚠️  não configurado'}`);
   console.log(`📲 Notificação: ${process.env.WAHA_API_URL ? 'WAHA conectado' : 'log local (WAHA não configurado)'}`);
