@@ -19,8 +19,9 @@ const PORT = process.env.PORT || 3000;
 // Até 12/2026 ia pelo OpenRouter; o AI_MODEL antigo (formato do OpenRouter) não é mais lido.
 const claude = new Anthropic();
 const AI_MODEL = process.env.MODELO_AGENTE || 'claude-sonnet-5-5';
-// Esforço do raciocínio: atendimento de lavanderia é simples, então o mínimo (low | medium | high)
-const ESFORCO = process.env.ESFORCO_AGENTE || 'low';
+// Esforço do raciocínio (low | medium | high): no "low" ele retomou sozinho um assunto de 15 dias
+// antes e transferiu sem motivo (caso Katia, 09/12/2026); "medium", como o Degas e o Marcos
+const ESFORCO = process.env.ESFORCO_AGENTE || 'medium';
 
 // Uma chamada ao Claude. Recusa por segurança: a própria API tenta de novo num modelo reserva.
 function perguntarClaude({ system, messages, tools, maxTokens }) {
@@ -80,7 +81,7 @@ function getSystemPrompt(conversation) {
   const origem = conversation && conversation.origem_lead;
   const blocoOrigem = origem
     ? `Este cliente JÁ contou como conheceu a Bubble Box (${origem}). Não pergunte de novo.`
-    : `Ainda NÃO sabemos como este cliente conheceu a Bubble Box. Na resposta em que você passar o preço (ou explicar como funciona), termine com a pergunta "Ah, e me conta: como você conheceu a Bubble Box? 💙" — na mesma mensagem, depois do preço. Quando ele responder, registre com registrar_origem_lead. Se for problema com máquina, nota fiscal ou reclamação, não pergunte.`;
+    : `Ainda NÃO sabemos como este cliente conheceu a Bubble Box. Na resposta em que você passar o preço (ou explicar como funciona), termine com a pergunta "Ah, e me conta: como você conheceu a Bubble Box? 💙" — na mesma mensagem, depois do preço. Quando ele responder, registre com registrar_origem_lead e, na mesma resposta, dê o cupom de primeiro uso que corresponde à origem (veja "Cupom de primeiro uso"). Se for problema com máquina, nota fiscal ou reclamação, não pergunte.`;
 
   return `${loadSkill('prompt-agente.md')}\n\n## DATA DE HOJE\n\nHoje é ${hoje} (horário de Brasília). Amanhã será ${amanha}. Use estas datas para saber quais preços e promoções da constituição valem agora — e só diga "hoje" ou "amanhã" se a data bater exatamente.\n\n## ORIGEM DO CLIENTE\n\n${blocoOrigem}`;
 }
@@ -438,6 +439,7 @@ async function executeTool(name, args, conversationId, clientId) {
 
 // Buscar ou criar conversa para um cliente
 async function getOrCreateConversation(clientId) {
+  if (!clientId) return null; // sem o contato não há conversa (antes virava erro no banco)
   // Tentar encontrar conversa existente
   const { data: existing } = await supabase
     .from('conversas')
@@ -526,13 +528,31 @@ async function chat(clientId, userMessage) {
   // 3. Carregar histórico (últimas 20 mensagens)
   const history = await loadMessages(conversation.id);
 
-  // 4. Montar mensagens para o modelo (o Claude exige começar pela fala do cliente e não aceita fala vazia;
-  // falas seguidas do mesmo lado ele junta sozinho)
+  // 4. Montar mensagens para o modelo (o Claude não aceita fala vazia; falas seguidas do mesmo
+  // lado ele junta sozinho)
   const system = getSystemPrompt(conversation);
+  // O modelo não vê as datas: uma pausa longa vira uma marca na fala do cliente que volta,
+  // senão ele trata o que foi dito semanas atrás como se fosse agora (caso Katia, 09/12/2026)
+  const PAUSA_MS = 12 * 3600e3;
+  let anterior = null;
   const messages = history
     .filter((msg) => msg.content && String(msg.content).trim())
-    .map((msg) => ({ role: msg.role === 'humano' ? 'assistant' : msg.role, content: String(msg.content) }));
-  while (messages.length && messages[0].role !== 'user') messages.shift();
+    .map((msg) => {
+      let content = String(msg.content);
+      const quando = msg.created_at ? Date.parse(msg.created_at) : null;
+      if (msg.role === 'user' && anterior && quando && quando - anterior > PAUSA_MS) {
+        const dias = Math.round((quando - anterior) / 864e5);
+        const data = new Date(quando).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+        content = `[${dias >= 1 ? `${dias} dia${dias > 1 ? 's' : ''}` : 'horas'} depois, em ${data}: atendimento novo]\n${content}`;
+      }
+      if (quando) anterior = quando;
+      return { role: msg.role === 'humano' ? 'assistant' : msg.role, content };
+    });
+  // O Claude exige começar pela fala do cliente. Conversa que começou por nós (check-in do
+  // primeiro ciclo) ganha uma abertura — não dá para cortar: o check-in diz a unidade.
+  if (messages.length && messages[0].role !== 'user') {
+    messages.unshift({ role: 'user', content: '[Início da conversa: a Bubble Box escreveu primeiro para este cliente.]' });
+  }
 
   // 5. Loop de ferramentas — o modelo pode chamar ferramentas várias vezes
   let response;
@@ -665,8 +685,14 @@ app.post('/waha/webhook', async (req, res) => {
     if (p.fromMe) {
       const texto = p.body || '';
       if (foiOAgente(texto)) return; // o próprio agente (ou o check-in) que mandou
-      if (naoECliente(p.to) || await ehODono(p.to)) return;
-      await rafaelRespondeu(await idDoCliente(p.to), texto);
+      const destino = destinoDaMensagem(p);
+      if (!destino) {
+        // Até 09/12 isso virava "Erro ao criar conversa" e a resposta da equipe se perdia
+        console.warn(`[WAHA] mensagem enviada pelo número sem o contato de destino (campos: ${Object.keys(p).join(',')} | _data: ${Object.keys(p._data || {}).join(',')})`);
+        return;
+      }
+      if (naoECliente(destino) || await ehODono(destino)) return;
+      await rafaelRespondeu(await idDoCliente(destino), texto);
       return;
     }
 
@@ -727,12 +753,34 @@ function semAcento(t) {
   return String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
+// Para quem a mensagem que SAIU do número foi enviada. O WAHA nem sempre manda o "to":
+// o contato também vem no id da mensagem ("true_<contato>_<código>") ou em _data.
+function destinoDaMensagem(p) {
+  const doId = String(p.id || '').match(/^true_([^_]+@[^_]+)_/);
+  return p.to || (doId && doId[1]) || p._data?.key?.remoteJid || p._data?.to || null;
+}
+
 async function rafaelRespondeu(clientId, texto) {
   const conversa = await getOrCreateConversation(clientId);
   if (!conversa) return;
   const devolve = semAcento(texto).includes(FRASE_DEVOLUCAO);
+  const registro = texto || '[Rafael enviou uma mídia]';
 
-  await saveMessage(conversa.id, 'humano', texto || '[Rafael enviou uma mídia]');
+  // Já está no histórico (ex.: resposta do próprio agente que a memória do servidor perdeu
+  // num reinício)? Não grava de novo.
+  const { data: ultimas } = await supabase.from('mensagens').select('content')
+    .eq('conversa_id', conversa.id).order('created_at', { ascending: false }).limit(5);
+  if ((ultimas || []).some((m) => chaveTexto(m.content) === chaveTexto(registro))) return;
+
+  await saveMessage(conversa.id, 'humano', registro);
+
+  // Com o painel, é ele quem decide se a conversa está com o agente ou com a equipe
+  // (sincronizarComPainel). Aqui só guardamos a fala, para o agente saber o que foi combinado.
+  if (PAINEL_URL) {
+    await touchConversation(conversa.id);
+    console.log(`[WAHA] resposta da equipe gravada no histórico de ${clientId}`);
+    return;
+  }
   await supabase
     .from('conversas')
     .update({ status: devolve ? 'agente' : 'humano', updated_at: new Date().toISOString() })

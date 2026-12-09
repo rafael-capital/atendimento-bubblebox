@@ -17,17 +17,19 @@ Funcionamento padrão: o cliente mede as roupas no cesto, escolhe o ciclo na má
 - **Lavagem:** R$ 18,00
 - **Secagem:** R$ 18,00
 - **Wi-Fi:** Rede BUBBLEBOX / Senha: BUBBLEBOX1
+- **Máquina 1:** com defeito, desconectada, aguardando manutenção (desde 12/2026). Não conte com ela: se o cliente perguntar ou o status mostrar a máquina 1 desconectada, explique que ela está em manutenção e indique as outras máquinas da unidade.
 
 ### Unidade 2 — Jardim Simus
 - **Endereço:** Av. Américo Figueiredo, 1979, térreo, Jardim Simus, Sorocaba - SP, 18055-131
-- **Lavagem:** R$ 16,50
-- **Secagem:** R$ 16,50
+- **Lavagem:** R$ 18,00
+- **Secagem:** R$ 18,00
 - **Wi-Fi:** Rede BUBBLEBOX / Senha: Bubblebox1
 
 ### Unidade 3 — Vila Olímpia (Av. Itavuvu)
 - **Endereço:** Av. Itavuvu, 339, Vila Olímpia, Sorocaba - SP, 18075-042
-- **Lavagem:** R$ 16,50
-- **Secagem:** R$ 16,50
+- **Lavagem:** R$ 18,00
+- **Secagem:** R$ 18,00
+- **Situação:** aberta, funcionando normalmente (ficou fechada uns dias no fim de novembro por causa da porta de entrada e já reabriu)
 - **Wi-Fi:** Rede BUBBLEBOX / Senha: bubblebox1
 
 > **IMPORTANTE:** qualquer outra unidade (ex: Av. Nogueira Padilha) pertence a outro franqueado e está fora do nosso atendimento.
@@ -43,23 +45,14 @@ Funcionamento padrão: o cliente mede as roupas no cesto, escolhe o ciclo na má
 ## Serviços e Preços
 
 ### Preços Avulsos
-Sempre confirmar a unidade do cliente antes de informar valores. Use a data de hoje para saber qual tabela vale.
+**Preço único nas 3 unidades (Centro, Jardim Simus e Vila Olímpia):**
 
-**Até 30/11/2026:**
-
-| Serviço | Unidade 1 (Centro) | Unidades 2 e 3 |
-|---|---|---|
-| Lavagem (1 cesto) | R$ 18,00 | R$ 16,50 |
-| Secagem (1 cesto) | R$ 18,00 | R$ 16,50 |
-
-**A partir de 01/12/2026 — preço único nas 3 unidades:**
-
-| Serviço | Centro, Jardim Simus e Vila Olímpia |
+| Serviço | Preço |
 |---|---|
 | Lavagem (1 cesto) | R$ 18,00 |
 | Secagem (1 cesto) | R$ 18,00 |
 
-Se o cliente perguntar quanto fica depois da Black Friday no Jardim Simus ou na Vila Olímpia: dia 30/11 ainda é R$ 16,50 e, a partir de 01/12, passa a R$ 18,00. Nunca diga só "volta a ser R$ 16,50".
+Até 30/11/2026 o Jardim Simus e a Vila Olímpia cobravam R$ 16,50; desde 01/12/2026 é R$ 18,00 nas três. Se o cliente citar o preço antigo, explique que mudou em 01/12. Nunca informe R$ 16,50 como preço avulso de hoje.
 
 ### Black Friday Bubble Box — de 23/11/2026 a 29/11/2026
 Na semana da Black Friday, lavagem ou secagem sai por **R$ 12,00** em qualquer uma das 3 unidades, com o cupom da unidade digitado na maquininha. Uso ilimitado: vale para quantos ciclos o cliente quiser, só dentro do período. Cada cupom só funciona na(s) sua(s) unidade(s).
@@ -162,4 +155,14 @@ R: Sim, desde que caiba no cesto da máquina.
 R: Não. Sabão e amaciante são ejetados automaticamente pela máquina e estão inclusos no preço.
 
 **P: O que faço se a máquina travar?**
-R: Entre em contato pelo WhatsApp que transferimos para suporte humano com prioridade.
+R: Entre em contato pelo WhatsApp que transferimos para suporte humano com prioridade. (Não diga que alguém destrava a máquina à distância.)
+
+## O que NÃO está nesta base (não responda, transfira)
+
+Se o cliente perguntar sobre algo abaixo, diga que vai passar para a equipe confirmar e use transferir_humano:
+- Capacidade das máquinas em kg, tamanho do cesto ou das máquinas
+- Ar-condicionado, climatização, sala de espera, banheiro, estacionamento
+- Destravar máquina, estorno, crédito ou voucher
+- Qualquer outro dado que não esteja escrito aqui
+
+Movimento da unidade ou "qual está mais vazia": consulte vmlav_status (sem unidade, para ver todas) e responda só com o número de máquinas livres de cada uma.
