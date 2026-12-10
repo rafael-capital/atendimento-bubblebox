@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-09-claude-api';
+const VERSAO = '2026-12-10-ordem-resposta';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -582,7 +582,10 @@ async function chat(clientId, userMessage) {
     // Se o modelo terminou (não quer usar ferramenta)
     if (response.stop_reason !== 'tool_use') {
       if (response.stop_reason === 'max_tokens') anotarErro('ia', 'resposta cortada pelo limite de tamanho');
-      const assistantMessage = [...textosAntes, textoAgora]
+      // Vale a resposta final, que o modelo reescreve completa depois das ferramentas (ver aviso
+      // abaixo). Juntar com o texto de antes da ferramenta deixava a saudação no fim às vezes.
+      // O texto de antes só entra se a resposta final vier vazia.
+      const assistantMessage = (textoAgora.trim() ? [textoAgora] : textosAntes)
         .map((t) => t.trim()).filter(Boolean).join('\n\n')
         // Negrito do WhatsApp é *um* asterisco; **dois** aparecem sobrando na tela do cliente
         .replace(/\*\*([^*\n]+)\*\*/g, '*$1*');
@@ -614,6 +617,12 @@ async function chat(clientId, userMessage) {
         content: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult),
       });
     }
+    // Só a resposta final chega ao cliente: avisa o modelo para reescrevê-la inteira, na ordem
+    // (saudação primeiro), incluindo o que ele já tinha escrito antes da ferramenta.
+    resultados.push({
+      type: 'text',
+      text: '[Sistema: o texto que você escreveu nesta vez, antes de usar a ferramenta, ainda não foi enviado. Escreva agora a resposta final completa, na ordem natural, aproveitando aquele texto. As respostas anteriores da conversa o cliente já recebeu: se você já se apresentou nelas, não se apresente de novo.]',
+    });
     // todos os resultados juntos numa só mensagem; volta pro while e o modelo pensa de novo
     messages.push({ role: 'user', content: resultados });
   }
