@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-15-tira-duvidas';
+const VERSAO = '2026-12-15-banheiro-sabao';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
