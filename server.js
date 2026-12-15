@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-15-vigia-das-lojas';
+const VERSAO = '2026-12-15-vigia-fui-eu';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -717,6 +717,16 @@ app.post('/waha/webhook', async (req, res) => {
     if (comando && await ehODono(clientId)) {
       await enviarWhatsApp(clientId, await controlarCheckin(comando), { ignorarControle: true });
       return;
+    }
+
+    // Resposta do dono a um aviso de máquina ocupada sem compra ("fui eu")
+    if (messageBody && await ehODono(clientId)) {
+      const resposta = await vigia.responder(messageBody, p.replyTo && p.replyTo.body, async (system, texto) =>
+        textoDa(await perguntarClaude({ system, messages: [{ role: 'user', content: texto }], maxTokens: 2000 })));
+      if (resposta) {
+        await enviarWhatsApp(clientId, resposta, { ignorarControle: true });
+        return;
+      }
     }
 
     console.log(`[WAHA] Message from ${clientId}: ${messageBody}`);
