@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-15-vigia-fui-eu';
+const VERSAO = '2026-12-15-avisos-para-dois';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -212,8 +212,6 @@ async function consultarVMLav(unidadeInput) {
 // TRANSBORDO — transferir para humano
 // ==========================================
 
-const RAFAEL_PHONE = process.env.RAFAEL_PHONE || '5515999999999';
-
 async function gerarResumoConversa(mensagens) {
   try {
     const historicoTexto = mensagens
@@ -239,11 +237,10 @@ async function notificarRafael(clientId, resumo, motivo) {
     `📋 Motivo: ${motivo}\n\n` +
     `💬 *Resumo da conversa:*\n${resumo}`;
 
-  // Se o WAHA estiver configurado, envia pelo WhatsApp
-  if (process.env.WAHA_API_URL) {
+  // Se o WhatsApp estiver configurado, envia para todos que recebem avisos
+  if (PAINEL_URL || process.env.WAHA_API_URL) {
     try {
-      await enviarWhatsApp(`${RAFAEL_PHONE}@c.us`, mensagem, { ignorarControle: true });
-      console.log(`📲 Notificação WhatsApp enviada para ${RAFAEL_PHONE}`);
+      await avisarEquipe(mensagem, 'transferência');
     } catch (err) {
       console.error('⚠️  Erro ao enviar notificação WhatsApp:', err.message);
     }
@@ -700,7 +697,7 @@ app.post('/waha/webhook', async (req, res) => {
         console.warn(`[WAHA] mensagem enviada pelo número sem o contato de destino (campos: ${Object.keys(p).join(',')} | _data: ${Object.keys(p._data || {}).join(',')})`);
         return;
       }
-      if (naoECliente(destino) || await ehODono(destino)) return;
+      if (naoECliente(destino) || await quemRecebeAvisos(destino)) return;
       await rafaelRespondeu(await idDoCliente(destino), texto);
       return;
     }
@@ -719,12 +716,15 @@ app.post('/waha/webhook', async (req, res) => {
       return;
     }
 
-    // Resposta do dono a um aviso de máquina ocupada sem compra ("fui eu")
-    if (messageBody && await ehODono(clientId)) {
+    // Resposta a um aviso de máquina ocupada sem compra ("fui eu"), de quem recebe os avisos
+    const daEquipe = messageBody && await quemRecebeAvisos(clientId);
+    if (daEquipe) {
       const resposta = await vigia.responder(messageBody, p.replyTo && p.replyTo.body, async (system, texto) =>
         textoDa(await perguntarClaude({ system, messages: [{ role: 'user', content: texto }], maxTokens: 2000 })));
       if (resposta) {
         await enviarWhatsApp(clientId, resposta, { ignorarControle: true });
+        const outros = RECEBEM_AVISOS.filter((x) => x !== daEquipe);
+        if (outros.length) await avisarEquipe(`ℹ️ *${daEquipe.nome}* respondeu ao aviso de máquina ocupada:\n"${messageBody.slice(0, 300)}"`, 'vigia', outros);
         return;
       }
     }
@@ -889,7 +889,13 @@ async function responderCliente(clientId, texto) {
 const DONO_TELEFONE = process.env.RAFAEL_PHONE && process.env.RAFAEL_PHONE !== '5515999999999'
   ? process.env.RAFAEL_PHONE : '5515981764442';
 const N8N_CHECKIN_CONTROLE = 'https://auto.prosa.app.br/webhook/checkin-controle';
-let donoLid = null;
+
+// Quem recebe os avisos (transferência de cliente, fechamento, vigia das lojas): o Rafael e os
+// números de AVISOS_TAMBEM, no formato "Nome:5541999999999,Outro:55...".
+// Comandos de check-in continuam só do Rafael.
+const RECEBEM_AVISOS = [{ nome: 'Rafael', telefone: DONO_TELEFONE },
+  ...(process.env.AVISOS_TAMBEM || '').split(',').map((x) => x.split(':').map((y) => y.trim()))
+    .filter(([nome, tel]) => nome && /^\d{12,13}$/.test(tel || '')).map(([nome, telefone]) => ({ nome, telefone }))];
 
 function comandoCheckin(texto) {
   const t = String(texto || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -899,21 +905,25 @@ function comandoCheckin(texto) {
 }
 
 // Os clientes chegam como código interno (@lid); descobrimos o código do Rafael no WAHA uma vez
-async function ehODono(clientId) {
-  if (clientId === `${DONO_TELEFONE}@c.us`) return true;
-  if (!donoLid && process.env.WAHA_API_URL) {
-    try {
-      const sessao = encodeURIComponent(process.env.WAHA_SESSION || 'default');
-      const r = await fetch(`${process.env.WAHA_API_URL}/api/${sessao}/lids/pn/${DONO_TELEFONE}`, {
-        headers: { Accept: 'application/json', 'X-Api-Key': process.env.WAHA_API_KEY || '' },
-      });
-      donoLid = (await r.json()).lid || null;
-    } catch (err) {
-      console.error('⚠️  Não consegui descobrir o código do WhatsApp do Rafael:', err.message);
+async function quemRecebeAvisos(clientId) {
+  for (const x of RECEBEM_AVISOS) {
+    if (clientId === `${x.telefone}@c.us`) return x;
+    if (!x.lid && process.env.WAHA_API_URL) {
+      try {
+        const sessao = encodeURIComponent(process.env.WAHA_SESSION || 'default');
+        const r = await fetch(`${process.env.WAHA_API_URL}/api/${sessao}/lids/pn/${x.telefone}`, {
+          headers: { Accept: 'application/json', 'X-Api-Key': process.env.WAHA_API_KEY || '' },
+        });
+        x.lid = (await r.json()).lid || null;
+      } catch (err) {
+        console.error(`⚠️  Não consegui descobrir o código do WhatsApp de ${x.nome}:`, err.message);
+      }
     }
+    if (x.lid && clientId === x.lid) return x;
   }
-  return !!donoLid && clientId === donoLid;
+  return null;
 }
+const ehODono = async (clientId) => (await quemRecebeAvisos(clientId)) === RECEBEM_AVISOS[0];
 
 async function controlarCheckin(acao) {
   try {
@@ -1060,25 +1070,40 @@ app.post('/checkin', async (req, res) => {
 const { criarMonitor } = require('./fechamento');
 const FECHAMENTO_ATIVO = process.env.FECHAMENTO_ATIVO !== 'false' && !!VMLAV_KEY && !!(PAINEL_URL || process.env.WAHA_API_URL);
 // Só conta como enviado com confirmação: tenta pelo painel e, se ele falhar, direto pelo WhatsApp.
-// Falhou nos dois: lança erro, e o monitor tenta de novo na próxima rodada.
-async function avisarDono(texto, onde = 'fechamento') {
-  const chatId = `${DONO_TELEFONE}@c.us`;
-  const r = await enviarWhatsApp(chatId, texto, { ignorarControle: true });
-  if (r && r.ok) return;
-  anotarErro(onde, `${PAINEL_URL ? 'painel' : 'WhatsApp'} não enviou o aviso (${r ? r.status : 'sem resposta'})`);
-  if (PAINEL_URL && process.env.WAHA_API_URL) {
-    const d = await fetch(`${process.env.WAHA_API_URL}/api/sendText`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Api-Key': process.env.WAHA_API_KEY || '' },
-      body: JSON.stringify({ session: sessaoWaha(), chatId, text: texto }),
-      signal: AbortSignal.timeout(30000),
-    });
-    if (d.ok) return console.log(`[${onde}] painel falhou; aviso enviado direto pelo WhatsApp`);
-    anotarErro(onde, `WhatsApp direto também falhou (${d.status})`);
-  }
-  throw new Error('aviso não enviado; tento de novo na próxima rodada');
+async function enviarAviso(pessoa, texto, onde) {
+  const chatId = `${pessoa.telefone}@c.us`;
+  try {
+    const r = await enviarWhatsApp(chatId, texto, { ignorarControle: true });
+    if (r && r.ok) return true;
+    anotarErro(onde, `${PAINEL_URL ? 'painel' : 'WhatsApp'} não enviou o aviso para ${pessoa.nome} (${r ? r.status : 'sem resposta'})`);
+    if (PAINEL_URL && process.env.WAHA_API_URL) {
+      const d = await fetch(`${process.env.WAHA_API_URL}/api/sendText`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Api-Key': process.env.WAHA_API_KEY || '' },
+        body: JSON.stringify({ session: sessaoWaha(), chatId, text: texto }),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (d.ok) { console.log(`[${onde}] painel falhou; aviso enviado direto pelo WhatsApp`); return true; }
+      anotarErro(onde, `WhatsApp direto para ${pessoa.nome} também falhou (${d.status})`);
+    }
+  } catch (err) { anotarErro(onde, err); }
+  return false;
 }
-const fechamento = criarMonitor({ vmlavKey: VMLAV_KEY, enviar: avisarDono });
+
+// Falhou para todos: lança erro, e o monitor tenta de novo na próxima rodada.
+// Falhou só para alguns: insiste só com eles, para os outros não receberem repetido.
+async function avisarEquipe(texto, onde = 'fechamento', pessoas = RECEBEM_AVISOS) {
+  const faltam = [];
+  for (const x of pessoas) if (!(await enviarAviso(x, texto, onde))) faltam.push(x);
+  if (faltam.length === pessoas.length) throw new Error('aviso não enviado; tento de novo na próxima rodada');
+  faltam.forEach((x) => insistir(x, texto, onde, 3));
+}
+function insistir(pessoa, texto, onde, vezes) {
+  setTimeout(async () => {
+    if (!(await enviarAviso(pessoa, texto, onde)) && vezes > 1) insistir(pessoa, texto, onde, vezes - 1);
+  }, Number(process.env.INSISTIR_MS || 60000));
+}
+const fechamento = criarMonitor({ vmlavKey: VMLAV_KEY, enviar: avisarEquipe });
 if (FECHAMENTO_ATIVO) fechamento.iniciar();
 
 // ==========================================
@@ -1091,7 +1116,7 @@ const VIGIA_ATIVO = process.env.VIGIA_ATIVO !== 'false' && !!VMLAV_KEY && !!(PAI
 const vigia = criarVigia({
   vmlavKey: VMLAV_KEY, portoesUrl: process.env.PORTOES_URL, portoesToken: process.env.AVISOS_TOKEN,
   manutencao: (process.env.MAQUINAS_EM_MANUTENCAO || '2502').split(',').map(Number), // Lavadora 1 do Centro
-  enviar: (texto) => avisarDono(texto, 'vigia'), anotarErro,
+  enviar: (texto) => avisarEquipe(texto, 'vigia'), anotarErro,
 });
 if (VIGIA_ATIVO) vigia.iniciar();
 
@@ -1109,7 +1134,7 @@ app.post('/fechamento/teste', async (req, res) => {
 
 // Health check
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, erros: ultimosErros, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, recebemAvisos: RECEBEM_AVISOS.length, erros: ultimosErros, timestamp: new Date().toISOString() });
 });
 
 // ==========================================
