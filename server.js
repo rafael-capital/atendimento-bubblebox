@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-15-fechamento-confirmado';
+const VERSAO = '2026-12-15-vigia-das-lojas';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -1051,11 +1051,11 @@ const { criarMonitor } = require('./fechamento');
 const FECHAMENTO_ATIVO = process.env.FECHAMENTO_ATIVO !== 'false' && !!VMLAV_KEY && !!(PAINEL_URL || process.env.WAHA_API_URL);
 // Só conta como enviado com confirmação: tenta pelo painel e, se ele falhar, direto pelo WhatsApp.
 // Falhou nos dois: lança erro, e o monitor tenta de novo na próxima rodada.
-async function avisarDono(texto) {
+async function avisarDono(texto, onde = 'fechamento') {
   const chatId = `${DONO_TELEFONE}@c.us`;
   const r = await enviarWhatsApp(chatId, texto, { ignorarControle: true });
   if (r && r.ok) return;
-  anotarErro('fechamento', `${PAINEL_URL ? 'painel' : 'WhatsApp'} não enviou o aviso (${r ? r.status : 'sem resposta'})`);
+  anotarErro(onde, `${PAINEL_URL ? 'painel' : 'WhatsApp'} não enviou o aviso (${r ? r.status : 'sem resposta'})`);
   if (PAINEL_URL && process.env.WAHA_API_URL) {
     const d = await fetch(`${process.env.WAHA_API_URL}/api/sendText`, {
       method: 'POST',
@@ -1063,13 +1063,27 @@ async function avisarDono(texto) {
       body: JSON.stringify({ session: sessaoWaha(), chatId, text: texto }),
       signal: AbortSignal.timeout(30000),
     });
-    if (d.ok) return console.log('[Fechamento] painel falhou; aviso enviado direto pelo WhatsApp');
-    anotarErro('fechamento', `WhatsApp direto também falhou (${d.status})`);
+    if (d.ok) return console.log(`[${onde}] painel falhou; aviso enviado direto pelo WhatsApp`);
+    anotarErro(onde, `WhatsApp direto também falhou (${d.status})`);
   }
   throw new Error('aviso não enviado; tento de novo na próxima rodada');
 }
 const fechamento = criarMonitor({ vmlavKey: VMLAV_KEY, enviar: avisarDono });
 if (FECHAMENTO_ATIVO) fechamento.iniciar();
+
+// ==========================================
+// VIGIA DAS LOJAS (o dia todo)
+// ==========================================
+// Totem, controle do portão e máquina ocupada sem compra: regras em vigia.js.
+// Desliga com VIGIA_ATIVO=false no Coolify. O estado dos portões vem do painel da Bubble (PORTOES_URL).
+const { criarVigia } = require('./vigia');
+const VIGIA_ATIVO = process.env.VIGIA_ATIVO !== 'false' && !!VMLAV_KEY && !!(PAINEL_URL || process.env.WAHA_API_URL);
+const vigia = criarVigia({
+  vmlavKey: VMLAV_KEY, portoesUrl: process.env.PORTOES_URL, portoesToken: process.env.AVISOS_TOKEN,
+  manutencao: (process.env.MAQUINAS_EM_MANUTENCAO || '2502').split(',').map(Number), // Lavadora 1 do Centro
+  enviar: (texto) => avisarDono(texto, 'vigia'), anotarErro,
+});
+if (VIGIA_ATIVO) vigia.iniciar();
 
 // Teste manual: manda agora a situação das unidades pro Rafael (marcada como TESTE)
 app.post('/fechamento/teste', async (req, res) => {
@@ -1085,7 +1099,7 @@ app.post('/fechamento/teste', async (req, res) => {
 
 // Health check
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, erros: ultimosErros, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, erros: ultimosErros, timestamp: new Date().toISOString() });
 });
 
 // ==========================================
