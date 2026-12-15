@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-15-banheiro-sabao';
+const VERSAO = '2026-12-15-fechamento-confirmado';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -971,6 +971,7 @@ async function painel(method, query, body) {
       method,
       headers: { 'Content-Type': 'application/json', 'x-agente-token': process.env.PAINEL_AGENTE_TOKEN || '' },
       body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(30000), // painel travado não pode prender o agente
     });
     return { ok: r.ok, status: r.status, dados: await r.json().catch(() => ({})) };
   } catch (err) {
@@ -1048,10 +1049,26 @@ app.post('/checkin', async (req, res) => {
 // Desliga com FECHAMENTO_ATIVO=false no Coolify.
 const { criarMonitor } = require('./fechamento');
 const FECHAMENTO_ATIVO = process.env.FECHAMENTO_ATIVO !== 'false' && !!VMLAV_KEY && !!(PAINEL_URL || process.env.WAHA_API_URL);
-const fechamento = criarMonitor({
-  vmlavKey: VMLAV_KEY,
-  enviar: (texto) => enviarWhatsApp(`${DONO_TELEFONE}@c.us`, texto, { ignorarControle: true }),
-});
+// Só conta como enviado com confirmação: tenta pelo painel e, se ele falhar, direto pelo WhatsApp.
+// Falhou nos dois: lança erro, e o monitor tenta de novo na próxima rodada.
+async function avisarDono(texto) {
+  const chatId = `${DONO_TELEFONE}@c.us`;
+  const r = await enviarWhatsApp(chatId, texto, { ignorarControle: true });
+  if (r && r.ok) return;
+  anotarErro('fechamento', `${PAINEL_URL ? 'painel' : 'WhatsApp'} não enviou o aviso (${r ? r.status : 'sem resposta'})`);
+  if (PAINEL_URL && process.env.WAHA_API_URL) {
+    const d = await fetch(`${process.env.WAHA_API_URL}/api/sendText`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Api-Key': process.env.WAHA_API_KEY || '' },
+      body: JSON.stringify({ session: sessaoWaha(), chatId, text: texto }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (d.ok) return console.log('[Fechamento] painel falhou; aviso enviado direto pelo WhatsApp');
+    anotarErro('fechamento', `WhatsApp direto também falhou (${d.status})`);
+  }
+  throw new Error('aviso não enviado; tento de novo na próxima rodada');
+}
+const fechamento = criarMonitor({ vmlavKey: VMLAV_KEY, enviar: avisarDono });
 if (FECHAMENTO_ATIVO) fechamento.iniciar();
 
 // Teste manual: manda agora a situação das unidades pro Rafael (marcada como TESTE)

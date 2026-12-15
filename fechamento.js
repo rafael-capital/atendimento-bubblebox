@@ -83,7 +83,7 @@ function criarMonitor({ vmlavKey, enviar, log = console }) {
 
   async function buscarVendas(desde, ate) {
     const q = `pagina=0&quantidade=1000&somenteSucesso=true&dataInicio=${encodeURIComponent(isoZ(desde))}&dataTermino=${encodeURIComponent(isoZ(ate))}`;
-    const r = await fetch(`${VMLAV_API}/vendas?${q}`, { headers: { 'x-api-key': vmlavKey } });
+    const r = await fetch(`${VMLAV_API}/vendas?${q}`, { headers: { 'x-api-key': vmlavKey }, signal: AbortSignal.timeout(30000) });
     if (!r.ok) throw new Error(`VMLav respondeu ${r.status}`);
     const data = await r.json();
     return (Array.isArray(data) ? data : data.value || []).filter((v) => UNIDADES[v.idLavanderia]);
@@ -135,18 +135,20 @@ function criarMonitor({ vmlavKey, enviar, log = console }) {
       }
     }
 
+    const todasLiberadas = Object.values(sit).every((s) => s.liberada);
+    if (primeira && todasLiberadas) linhas.push('🎉 Todas as unidades liberadas. Boa noite!');
+
+    // Primeiro envia, depois anota. Se o envio falhar, enviar() lança erro, o estado fica como
+    // estava e a próxima rodada (2 min) monta o aviso de novo. Em 14/12/2026 o aviso das 23h se
+    // perdeu porque era anotado como enviado antes de sair.
+    const texto = linhas.join('\n');
+    if (texto) await enviar(texto);
+
     for (const [id, s] of Object.entries(sit)) {
       estado[id] = { liberada: s.liberada, libera: s.ultima ? s.ultima.libera.getTime() : 0, ultimoIdVenda: s.ultimoIdVenda };
     }
-    if (Object.values(sit).every((s) => s.liberada)) {
-      terminou = true;
-      if (primeira) linhas.push('🎉 Todas as unidades liberadas. Boa noite!');
-    }
-
-    if (!linhas.length) return null;
-    const texto = linhas.join('\n');
-    await enviar(texto);
-    return texto;
+    terminou = todasLiberadas;
+    return texto || null;
   }
 
   // Teste a qualquer hora: manda a situação de agora (sem mexer no monitoramento da noite)
@@ -158,7 +160,12 @@ function criarMonitor({ vmlavKey, enviar, log = console }) {
   }
 
   function iniciar() {
-    const tick = () => rodada().catch((err) => log.error('⚠️  Fechamento:', err.message));
+    let ocupado = false; // uma rodada por vez: envio demorado não pode gerar aviso repetido
+    const tick = async () => {
+      if (ocupado) return;
+      ocupado = true;
+      try { await rodada(); } catch (err) { log.error('⚠️  Fechamento:', err.message); } finally { ocupado = false; }
+    };
     setInterval(tick, INTERVALO_MS);
     tick();
   }
