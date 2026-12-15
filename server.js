@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-10-ordem-resposta';
+const VERSAO = '2026-12-15-tira-duvidas';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -333,7 +333,7 @@ const tools = [
     type: 'function',
     function: {
       name: 'constituicao',
-      description: 'Consulta a base de conhecimento da Bubble Box Sorocaba: dados da empresa, serviços, preços por unidade, planos de mensalidade, horários, Wi-Fi, formas de pagamento, cupons de desconto, ciclos de lavagem, itens proibidos, endereços das unidades e dúvidas frequentes.',
+      description: 'Consulta a base de conhecimento da Bubble Box Sorocaba: dados da empresa, serviços, preços por unidade, planos de mensalidade, horários, Wi-Fi, formas de pagamento, cupons de desconto, ciclos de lavagem, capacidade das máquinas, estrutura das unidades (ar-condicionado, TV, banco, mesas, estacionamento), itens proibidos, endereços das unidades e dúvidas frequentes.',
       parameters: {
         type: 'object',
         properties: {
@@ -389,7 +389,7 @@ const tools = [
     type: 'function',
     function: {
       name: 'transferir_humano',
-      description: 'Transfere o atendimento para um humano (o Rafael). Use quando: nota fiscal, problema técnico, fechamento de plano, ou qualquer situação fora do seu escopo. A ferramenta pausa o agente, gera um resumo e notifica o Rafael pelo WhatsApp.',
+      description: 'Transfere o atendimento para um humano (o Rafael). Use quando: nota fiscal, problema técnico, estorno, reclamação, fechamento de plano, cliente que pede uma pessoa ou assunto fora da lavanderia. NÃO use para dúvida simples sem resposta na base: nesse caso ofereça chamar a equipe e só transfira se o cliente aceitar. A ferramenta pausa o agente, gera um resumo e notifica o Rafael pelo WhatsApp.',
       parameters: {
         type: 'object',
         properties: {
