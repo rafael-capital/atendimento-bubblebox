@@ -15,6 +15,7 @@ const LOJAS = { '4061340453707885140': 'Centro', '5158038635881903147': 'Jardim 
 const NOTAS = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
 const INTERVALO_MS = 3 * 60e3;
 const OLHAR_ATRAS_MS = 7 * 24 * 3600e3; // ao conectar, traz também as sem resposta dos últimos 7 dias
+const LEMBRAR_MS = 60 * 60e3;           // por quanto tempo um "ok" ou "1" completa a conversa anterior
 const FALHAS_PRA_AVISAR = 10;           // ~30 min sem conseguir ler
 
 const PROMPT = `Você escreve as respostas públicas às avaliações do Google da Bubble Box Sorocaba, lavanderia self-service com 3 unidades em Sorocaba-SP: Centro, Jardim Simus e Vila Olímpia.
@@ -45,6 +46,7 @@ function criarAvaliacoes({ clientId, clientSecret, retorno, carregar, guardar, p
   let acesso = null;      // { valor, expira }
   let falhas = 0;
   let avisouFalha = false;
+  const conversas = new Map(); // quem aprova -> { numeros, querendo, em }: do que a última mensagem daqui falava
   const pedidos = new Map(); // state do OAuth -> validade
   const chave = crypto.createHash('sha256').update(`avaliacoes|${clientSecret}`).digest();
 
@@ -205,6 +207,7 @@ function criarAvaliacoes({ clientId, clientSecret, retorno, carregar, guardar, p
         mem.numero = p.numero;
         mem.avisadas.push(p.id);
         mem.pendentes.push(p);
+        conversas.clear(); // chegou outra: um "ok" solto já não é da anterior
         await salvar();
         novas++;
       }
@@ -249,77 +252,165 @@ function criarAvaliacoes({ clientId, clientSecret, retorno, carregar, guardar, p
       return { resposta: `Não consegui publicar a resposta da avaliação nº ${p.numero} agora. Ela continua guardada: responda *ok* daqui a pouco para eu tentar de novo.` };
     }
     await tirar();
-    const faltam = mem.pendentes.map((x) => `nº ${x.numero} (${x.cliente || 'Cliente'}, ${x.loja})`);
     return {
-      resposta: `✅ Resposta da avaliação nº ${p.numero} (${p.cliente || 'Cliente'}, ${p.loja}) enviada para o Google.${faltam.length ? `\nAinda esperando você: ${faltam.join(', ')}.` : ''}`,
-      paraOsOutros: `✅ ${quem} aprovou e a resposta da avaliação nº ${p.numero} (${p.cliente || 'Cliente'}, ${p.loja}) foi enviada para o Google.`,
+      publicou: true,
+      resposta: `✅ Resposta da avaliação ${nome(p)} enviada para o Google.`,
+      paraOsOutros: `✅ ${quem} aprovou e a resposta da avaliação ${nome(p)} foi enviada para o Google.`,
     };
   }
 
+  const nome = (p) => `nº ${p.numero} (${p.cliente || 'Cliente'}, ${p.loja})`;
+  const diaHora = (t) => { const x = new Date(new Date(t) - 3 * 3600e3).toISOString(); return `${x.slice(8, 10)}/${x.slice(5, 7)} às ${x.slice(11, 16)}`; };
+
+  /** Consulta o Google agora: as que esperam e as dos últimos 7 dias. */
+  async function conferir() {
+    const lidas = [];
+    for (const [loja, conta] of Object.entries(mem.contas)) for (const r of (await lerLoja(conta, loja)).reviews || []) lidas.push({ ...r, loja: LOJAS[loja] });
+    const recentes = lidas.filter((r) => mem.pendentes.some((p) => p.id === r.reviewId) || Date.now() - new Date(r.createTime) < OLHAR_ATRAS_MS)
+      .sort((x, y) => new Date(y.createTime) - new Date(x.createTime)).slice(0, 15);
+    const linhas = recentes.map((r) => {
+      const p = mem.pendentes.find((x) => x.id === r.reviewId);
+      const quem = p ? nome(p) : `${(r.reviewer && r.reviewer.displayName) || 'Cliente'} (${r.loja})`;
+      return r.reviewReply ? `✅ ${quem}: respondida${r.reviewReply.updateTime ? ` em ${diaHora(r.reviewReply.updateTime)}` : ''}` : `⏳ ${quem}: *sem resposta* no Google`;
+    });
+    const antes = mem.pendentes.length;
+    mem.pendentes = mem.pendentes.filter((p) => !recentes.some((r) => r.reviewId === p.id && r.reviewReply));
+    if (mem.pendentes.length !== antes) await salvar();
+    const fim = !mem.pendentes.length ? 'Nenhuma está esperando o seu ok.'
+      : `Esperando o seu ok: ${mem.pendentes.map((p) => `nº ${p.numero}`).join(', ')}. Para publicar, responda *ok* e o número${mem.pendentes.length > 1 ? ', ou *ok todas*' : ''}. Para ver os textos, peça *manda de novo*.`;
+    return `🔎 *Conferi agora no Google*\n${linhas.join('\n') || 'Nenhuma avaliação nos últimos 7 dias.'}\n\n${fim}`;
+  }
+
   const palavras = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z0-9]+/g) || [];
-  function apontaPara(texto, p) {
+  function apontaPara(texto, p, daIA = []) {
     const ditas = palavras(texto);
-    return ditas.includes(String(p.numero)) || [...palavras(p.cliente), ...palavras(p.loja)].some((x) => x.length > 2 && ditas.includes(x));
+    // "ok 1" basta; em frase maior ("fala que sábado 2 máquinas...") o número ou o nome só vale se a IA concordar
+    if (ditas.includes(String(p.numero)) && ditas.length <= 4) return true;
+    return Array.isArray(daIA) && daIA.map(Number).includes(p.numero)
+      && (ditas.includes(String(p.numero)) || [...palavras(p.cliente), ...palavras(p.loja)].some((x) => x.length > 2 && ditas.includes(x)));
   }
   const daCitacao = (citada) => { const m = String(citada || '').match(/avaliação nº (\d+)/i); return m ? Number(m[1]) : null; };
 
+  const TODAS = /\b(todas|todos|ambas|ambos|as duas|os dois|as tres)\b/;
+  const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  // Só aponta ("1", "n° 1", "a 1 e a 2", "ambas"), sem dizer o que fazer: completa a pergunta anterior
+  const soAponta = (t) => /^(\s|[.,!]|n[º°o]?\.?|numeros?|avaliac(ao|oes)|a|as|o|os|e|\d+|todas|todos|ambas|ambos|duas|dois|tres)+$/.test(semAcento(t).trim()) && /\d|todas|todos|ambas|ambos|duas|dois|tres/.test(semAcento(t));
+
   /**
-   * Mensagem de quem aprova. Devolve { resposta, paraOsOutros? } ou null se não é sobre avaliações.
+   * Mensagem de quem aprova. Devolve { resposta (texto ou lista), paraOsOutros? } ou null se não é sobre avaliações.
    * `outroAviso`: há aviso de máquina em aberto, então um "ok" solto pode não ser para cá.
    */
   async function responder(texto, citada, { quem = 'Rafael', outroAviso = false } = {}) {
-    if (!mem || !mem.pendentes.length) return null;
+    if (!mem || !mem.token) return null;
+    // Sem nada esperando, só entra aqui o que fala de avaliação
+    if (!mem.pendentes.length && !/avalia|google/.test(semAcento(texto))) return null;
     return emFila(async () => {
-      if (!mem.pendentes.length) return null;
       const citou = daCitacao(citada);
       if (citada && !citou) return null; // respondeu a outra mensagem
-      if (citou && !mem.pendentes.some((p) => p.numero === citou)) {
-        return { resposta: `A avaliação nº ${citou} não está mais esperando resposta.` };
-      }
+      let antes = conversas.get(quem);
+      if (antes && Date.now() - antes.em > LEMBRAR_MS) antes = null;
+      const lembrar = (numeros, querendo = null, acabouDePublicar = false) => conversas.set(quem, { numeros, querendo, acabouDePublicar, em: Date.now() });
+
       let r;
-      try {
-        const saida = await perguntar(
-          'O dono de uma lavanderia recebe no WhatsApp avaliações do Google com uma resposta sugerida. Nada é publicado sem ele aprovar. Classifique a mensagem dele.\n'
-          + 'intencao:\n'
-          + '"aprovar": ele manda publicar a resposta como está, sem pedir nenhuma mudança (ok, pode publicar, aprovado, perfeito, manda);\n'
-          + '"ajustar": ele pede qualquer mudança, dita o texto que quer, ou aprova com uma condição ou mudança;\n'
-          + '"ignorar": ele não quer responder essa avaliação;\n'
-          + '"duvida": parece ser sobre as avaliações, mas não dá para ter certeza do que ele quer;\n'
-          + '"outro": qualquer outro assunto (máquinas, totem, "fui eu", comandos como STATUS CHECKIN, agradecimento, perguntas).\n'
-          + 'numero: o número da avaliação, só se ele disser o número, o nome do cliente, a unidade ou algo que aponte para uma única avaliação da lista; senão null.\n'
-          + 'Responda só com JSON: {"intencao":"...","numero":null}',
-          `Avaliações esperando: ${JSON.stringify(mem.pendentes.map((p) => ({ numero: p.numero, cliente: p.cliente, unidade: p.loja, nota: p.nota })))}\n`
-          + (citou ? `Ele respondeu citando a avaliação nº ${citou}.\n` : '') + `Mensagem dele:\n${texto}`);
-        r = JSON.parse(saida.slice(saida.indexOf('{'), saida.lastIndexOf('}') + 1));
-      } catch (err) {
-        log.error('⚠️  Avaliações (resposta):', err.message);
-        // Sem a IA só entende o "ok" exato, que nunca é ambíguo
-        r = { intencao: /^\W*(ok|okay|pode publicar|aprovado)\W*$/i.test(texto) ? 'aprovar' : citou ? 'falhou' : 'outro', numero: null };
+      if (antes && antes.querendo && !citou && soAponta(texto)) r = { intencao: antes.querendo };
+      else {
+        try {
+          const saida = await perguntar(
+            'O dono de uma lavanderia recebe no WhatsApp avaliações do Google com uma resposta sugerida. Nada é publicado sem ele aprovar. Classifique a mensagem dele.\n'
+            + 'intencao:\n'
+            + '"aprovar": ele manda publicar como está, sem pedir nenhuma mudança (ok, sim, pode publicar, aprovado, perfeito, manda, ok 1, publica as duas);\n'
+            + '"ajustar": ele pede qualquer mudança no texto, dita o texto que quer, ou aprova com uma condição ou mudança;\n'
+            + '"ignorar": ele não quer responder essa avaliação no Google;\n'
+            + '"conferir": ele quer saber se avaliações já foram respondidas, quais faltam ou a situação delas ("verifique se eu já não respondi estas avaliações", "já respondi essas?");\n'
+            + '"reenviar": ele quer receber ou ver de novo os avisos ou os textos sugeridos ("manda de novo", "me mostra a 1");\n'
+            + '"duvida": parece ser sobre as avaliações esperando, mas não dá para ter certeza do que ele quer;\n'
+            + '"outro": qualquer outro assunto (máquinas, totem, "fui eu", STATUS CHECKIN, preços, agradecimento, pedido do link para avaliar).\n'
+            + 'Só o número de uma avaliação, sem mais nada, é "reenviar".\n'
+            + 'numeros: os números das avaliações a que ele se refere, se ele disser número, nome do cliente ou unidade; senão lista vazia.\n'
+            + 'Responda só com JSON: {"intencao":"...","numeros":[]}',
+            `Avaliações esperando: ${JSON.stringify(mem.pendentes.map((p) => ({ numero: p.numero, cliente: p.cliente, unidade: p.loja, nota: p.nota })))}\n`
+            + (citou ? `Ele respondeu citando a avaliação nº ${citou}.\n` : '')
+            + (antes ? `A última mensagem que ele recebeu era sobre a(s) avaliação(ões) nº ${antes.numeros.join(', ')}${antes.querendo ? ` e perguntava qual delas ele quer ${antes.querendo}` : ''}.\n` : '')
+            + `Mensagem dele:\n${texto}`);
+          r = JSON.parse(saida.slice(saida.indexOf('{'), saida.lastIndexOf('}') + 1));
+        } catch (err) {
+          log.error('⚠️  Avaliações (resposta):', err.message);
+          // Sem a IA só entende o "ok" exato, que nunca é ambíguo
+          r = { intencao: /^\W*(ok|okay|pode publicar|aprovado)[\W\d]*$/i.test(texto) ? 'aprovar' : citou ? 'falhou' : 'outro' };
+        }
       }
       if (r.intencao === 'falhou') return { resposta: 'Não consegui entender agora. Pode repetir em alguns minutos? Nada foi publicado.' };
-      if (!['aprovar', 'ajustar', 'ignorar', 'duvida'].includes(r.intencao)) return null;
+      if (!['aprovar', 'ajustar', 'ignorar', 'duvida', 'conferir', 'reenviar'].includes(r.intencao)) return null;
 
-      // A IA às vezes chuta o número num "ok" solto: só vale se a mensagem disser mesmo qual é
-      const apontada = mem.pendentes.find((p) => p.numero === Number(r.numero) && apontaPara(texto, p));
-      const numero = citou || (apontada ? apontada.numero : null);
-      if (!numero && outroAviso && r.intencao !== 'ajustar') return { resposta: 'Tenho avaliação do Google e aviso de máquina esperando você. Responda citando a mensagem certa (segure nela e toque em Responder).' };
-      const p = numero ? mem.pendentes.find((x) => x.numero === numero) : mem.pendentes.length === 1 ? mem.pendentes[0] : null;
-      if (!p) return { resposta: `Qual delas? ${mem.pendentes.map((x) => `nº ${x.numero} (${x.cliente || 'Cliente'}, ${x.loja})`).join(', ')}. Responda citando a mensagem ou diga o número.` };
+      if (r.intencao === 'conferir') {
+        try { const resposta = await conferir(); conversas.delete(quem); return { resposta }; } catch (err) {
+          anotarErro('avaliacoes conferir', err);
+          return { resposta: 'Não consegui consultar o Google agora. Tente de novo em alguns minutos.' };
+        }
+      }
+      if (citou && !mem.pendentes.some((p) => p.numero === citou)) return { resposta: `A avaliação nº ${citou} não está mais esperando resposta.` };
+      if (!mem.pendentes.length) return r.intencao === 'reenviar' ? { resposta: 'Nenhuma avaliação está esperando o seu ok.' } : null;
 
-      if (r.intencao === 'duvida') return { resposta: `Não entendi bem. Para a avaliação nº ${p.numero}, responda *ok* para publicar, ou me diga o que mudar. Nada foi publicado.` };
+      // Quais: a citada; as que a mensagem diz (a IA às vezes chuta o número, então a mensagem precisa dizer mesmo);
+      // todas; a da conversa em andamento; ou a única que existe.
+      const ditas = mem.pendentes.filter((p) => apontaPara(texto, p, r.numeros));
+      const emFoco = antes && !antes.querendo ? mem.pendentes.filter((p) => antes.numeros.includes(p.numero)) : [];
+      const falouTodas = r.intencao !== 'ajustar' && TODAS.test(semAcento(texto));
+      const disse = citou || ditas.length || falouTodas;
+      const alvo = citou ? mem.pendentes.filter((p) => p.numero === citou)
+        : ditas.length ? ditas
+          : falouTodas ? [...mem.pendentes]
+            : emFoco.length === 1 ? emFoco
+              : mem.pendentes.length === 1 ? [...mem.pendentes] : [];
+
+      if (r.intencao === 'reenviar') {
+        const quais = alvo.length ? alvo : [...mem.pendentes];
+        lembrar(quais.map((p) => p.numero));
+        return { resposta: quais.map((p) => aviso(p, true)) };
+      }
+      const numeroErrado = !citou && !ditas.length && /^\W*(ok|sim|publica\w*|aprov\w*)?\W*(n\W*)?\d+\W*$/i.test(texto);
+      if (numeroErrado) return { resposta: `Não tenho avaliação com esse número esperando. As que faltam: ${mem.pendentes.map(nome).join(', ')}. Nada foi publicado.` };
+      if (!disse && !antes && outroAviso && r.intencao !== 'ajustar') return { resposta: 'Tenho avaliação do Google e aviso de máquina esperando você. Se for a avaliação, responda *ok* e o número dela. Se for a máquina, responda *fui eu*.' };
+      if (r.intencao === 'aprovar' && !disse && antes && antes.acabouDePublicar) {
+        lembrar(mem.pendentes.map((p) => p.numero), 'aprovar');
+        return { resposta: `Publico também? Falta ${mem.pendentes.map(nome).join(', ')}. Responda o número para publicar.` };
+      }
+      if (!alvo.length || (r.intencao === 'ajustar' && alvo.length > 1)) {
+        const querendo = ['aprovar', 'ignorar'].includes(r.intencao) ? r.intencao : null;
+        lembrar(mem.pendentes.map((p) => p.numero), querendo);
+        const lista = mem.pendentes.map(nome).join(', ');
+        if (r.intencao === 'ajustar') return { resposta: `Em qual eu mudo? ${lista}. Mande o pedido de novo com o número. Nada foi publicado.` };
+        return { resposta: querendo ? `${querendo === 'aprovar' ? 'Qual delas eu publico' : 'Qual delas fica sem resposta'}? ${lista}. Responda só o número, ou *todas*.`
+          : `Não entendi bem. Esperando você: ${lista}. Para publicar, responda *ok* e o número, ou *ok todas*. Nada foi publicado.` };
+      }
+      if (r.intencao === 'duvida') {
+        lembrar(alvo.map((p) => p.numero));
+        return { resposta: `Não entendi bem. Para publicar a avaliação ${alvo.map(nome).join(', ')}, responda *ok ${alvo.map((p) => p.numero).join(' e ')}*, ou me diga o que mudar. Nada foi publicado.` };
+      }
       if (r.intencao === 'ignorar') {
-        mem.pendentes = mem.pendentes.filter((x) => x.id !== p.id);
+        mem.pendentes = mem.pendentes.filter((x) => !alvo.includes(x));
+        conversas.delete(quem);
         await salvar();
-        return { resposta: `Certo, a avaliação nº ${p.numero} (${p.cliente || 'Cliente'}) fica sem resposta.` };
+        return { resposta: `Certo, sem resposta: ${alvo.map(nome).join(', ')}.${sobrou(lembrar)}` };
       }
       if (r.intencao === 'aprovar') {
-        if (!p.rascunho) return { resposta: `Ainda não tenho um texto para a avaliação nº ${p.numero}. Me diga o que você quer responder.` };
         // Citou uma versão antiga: o "ok" seria para um texto que já mudou
-        if (citada && citada.includes('Resposta que vai para o Google') && !chato(citada).includes(chato(p.rascunho))) {
-          return { resposta: `Para não publicar uma versão antiga, confira: o texto atual da avaliação nº ${p.numero} é este.\n\n${bloco(p)}\n\nPara publicar, responda *ok ${p.numero}*, sem citar mensagem.` };
+        if (citada && citada.includes('Resposta que vai para o Google') && alvo[0].rascunho && !chato(citada).includes(chato(alvo[0].rascunho))) {
+          lembrar([alvo[0].numero]);
+          return { resposta: `Para não publicar uma versão antiga, confira: o texto atual da avaliação nº ${alvo[0].numero} é este.\n\n${bloco(alvo[0])}\n\nPara publicar, responda *ok ${alvo[0].numero}*, sem citar mensagem.` };
         }
-        return publicar(p, quem);
+        conversas.delete(quem);
+        const feitas = [];
+        for (const p of alvo) {
+          feitas.push(p.rascunho ? await publicar(p, quem) : { resposta: `Ainda não tenho um texto para a avaliação nº ${p.numero}. Me diga o que você quer responder.` });
+        }
+        const boas = feitas.filter((x) => x.publicou);
+        return {
+          resposta: feitas.map((x) => x.resposta).join('\n\n') + (boas.length === feitas.length ? sobrou(lembrar) : ''),
+          paraOsOutros: boas.map((x) => x.paraOsOutros).join('\n') || undefined,
+        };
       }
+      const p = alvo[0];
       try {
         p.rascunho = await escrever(`Avaliação:\n${ficha(p)}\n\nResposta atual:\n${p.rascunho || '(nenhuma ainda)'}\n\nO Rafael pediu este ajuste:\n${texto}\n\n`
           + 'Reescreva aplicando o pedido e mantenha o resto. Se ele ditou o texto pronto, use as palavras dele e corrija só erros de digitação.');
@@ -328,8 +419,15 @@ function criarAvaliacoes({ clientId, clientSecret, retorno, carregar, guardar, p
         return { resposta: `Não consegui ajustar a resposta da avaliação nº ${p.numero} agora. Pode repetir em alguns minutos? Nada foi publicado.` };
       }
       await salvar();
+      lembrar([p.numero]);
       return { resposta: `✍️ *Avaliação nº ${p.numero}: ${p.cliente || 'Cliente'}, ${p.loja}*\n\n${bloco(p)}\n\nResponda *ok* para publicar ou me diga o que mais mudar.` };
     });
+  }
+  // Depois de resolver uma, pergunta pelas outras. Um "ok" de agradecimento não pode publicar nada sem dizer qual.
+  function sobrou(lembrar) {
+    if (!mem.pendentes.length) return '';
+    lembrar(mem.pendentes.map((p) => p.numero), 'aprovar', true);
+    return `\n\nAinda esperando você: ${mem.pendentes.map(nome).join(', ')}. Para publicar, responda o número${mem.pendentes.length > 1 ? ', ou *todas*' : ''}.`;
   }
   const chato = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 

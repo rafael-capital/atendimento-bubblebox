@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-15-avaliacoes-google';
+const VERSAO = '2026-12-16-avaliacoes-conversa';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -721,7 +721,7 @@ app.post('/waha/webhook', async (req, res) => {
     if (aprovador && aprovaAvaliacoes(aprovador)) {
       const r = await avaliacoes.responder(messageBody, p.replyTo && p.replyTo.body, { quem: aprovador.nome, outroAviso: vigia.temAberto() });
       if (r) {
-        await enviarWhatsApp(clientId, r.resposta, { ignorarControle: true });
+        for (const t of [].concat(r.resposta)) await enviarWhatsApp(clientId, t, { ignorarControle: true });
         const outros = RECEBEM_AVISOS.filter((x) => x !== aprovador);
         if (r.paraOsOutros && outros.length) await avisarEquipe(r.paraOsOutros, 'avaliacoes', outros);
         return;
