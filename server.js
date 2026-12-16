@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-15-avisos-para-dois';
+const VERSAO = '2026-12-15-avaliacoes-google';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -716,6 +716,18 @@ app.post('/waha/webhook', async (req, res) => {
       return;
     }
 
+    // Aprovação ou ajuste da resposta a uma avaliação do Google
+    const aprovador = AVALIACOES_ATIVO && messageBody && await quemRecebeAvisos(clientId);
+    if (aprovador && aprovaAvaliacoes(aprovador)) {
+      const r = await avaliacoes.responder(messageBody, p.replyTo && p.replyTo.body, { quem: aprovador.nome, outroAviso: vigia.temAberto() });
+      if (r) {
+        await enviarWhatsApp(clientId, r.resposta, { ignorarControle: true });
+        const outros = RECEBEM_AVISOS.filter((x) => x !== aprovador);
+        if (r.paraOsOutros && outros.length) await avisarEquipe(r.paraOsOutros, 'avaliacoes', outros);
+        return;
+      }
+    }
+
     // Resposta a um aviso de máquina ocupada sem compra ("fui eu"), de quem recebe os avisos
     const daEquipe = messageBody && await quemRecebeAvisos(clientId);
     if (daEquipe) {
@@ -1120,6 +1132,59 @@ const vigia = criarVigia({
 });
 if (VIGIA_ATIVO) vigia.iniciar();
 
+// ==========================================
+// AVALIAÇÕES DO GOOGLE
+// ==========================================
+// Regras em avaliacoes.js. Todos da lista recebem; só o Rafael aprova (AVALIACOES_TODOS_APROVAM=true libera os outros).
+// Para conectar: abrir /google/autorizar e clicar em Permitir com a conta da Bubble Box.
+const { criarAvaliacoes } = require('./avaliacoes');
+const AVALIACOES_ATIVO = process.env.AVALIACOES_ATIVO !== 'false' && !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET;
+const aprovaAvaliacoes = (pessoa) => pessoa === RECEBEM_AVISOS[0] || process.env.AVALIACOES_TODOS_APROVAM === 'true';
+// A memória fica no banco do agente, numa conversa reservada (não é de cliente): vale a linha mais nova.
+const CONVERSA_AVALIACOES = 'sistema:avaliacoes-google';
+const avaliacoes = criarAvaliacoes({
+  clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+  retorno: process.env.GOOGLE_RETORNO || 'https://agente.capitalconecta.com.br/google/retorno',
+  anotarErro,
+  async carregar() {
+    const c = await supabase.from('conversas').select('id').eq('client_id', CONVERSA_AVALIACOES).maybeSingle();
+    if (c.error) throw new Error(`memória: ${c.error.message}`);
+    if (!c.data) return {};
+    const m = await supabase.from('mensagens').select('content').eq('conversa_id', c.data.id).order('created_at', { ascending: false }).limit(1);
+    if (m.error) throw new Error(`memória: ${m.error.message}`);
+    return m.data.length ? JSON.parse(m.data[0].content) : {};
+  },
+  async guardar(dados) {
+    const conversa = await getOrCreateConversation(CONVERSA_AVALIACOES);
+    if (!conversa) throw new Error('memória: não abriu a conversa reservada');
+    const n = await supabase.from('mensagens').insert({ conversa_id: conversa.id, role: 'humano', content: JSON.stringify(dados) }).select('id').single();
+    if (n.error) throw new Error(`memória: ${n.error.message}`);
+    await supabase.from('mensagens').delete().eq('conversa_id', conversa.id).neq('id', n.data.id);
+  },
+  async perguntar(system, texto) {
+    const r = await perguntarClaude({ system, messages: [{ role: 'user', content: texto }], maxTokens: 4000 });
+    if (r.stop_reason === 'max_tokens') throw new Error('resposta da IA cortada');
+    return textoDa(r);
+  },
+  // Falhou para quem aprova: lança, e a avaliação volta na próxima rodada.
+  async avisar(montar) {
+    const aprovam = RECEBEM_AVISOS.filter(aprovaAvaliacoes);
+    const outros = RECEBEM_AVISOS.filter((x) => !aprovaAvaliacoes(x));
+    await avisarEquipe(montar(true), 'avaliacoes', aprovam);
+    if (outros.length) await avisarEquipe(montar(false), 'avaliacoes', outros).catch((err) => anotarErro('avaliacoes', err));
+  },
+});
+if (AVALIACOES_ATIVO) {
+  avaliacoes.iniciar();
+  app.get('/google/autorizar', (req, res) => res.redirect(avaliacoes.enderecoDeAutorizacao()));
+  app.get('/google/retorno', async (req, res) => {
+    const um = (v) => (typeof v === 'string' ? v : '');
+    const r = await avaliacoes.concluirAutorizacao({ code: um(req.query.code), state: um(req.query.state), error: um(req.query.error) });
+    if (r.ok) avaliacoes.rodada().catch((err) => anotarErro('avaliacoes', err)); // já traz as que estão sem resposta
+    res.status(r.ok ? 200 : 400).set('Referrer-Policy', 'no-referrer').send(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Super Bubble</title><body style="font:18px/1.5 system-ui;max-width:32rem;margin:15vh auto;padding:0 1.5rem"><h1 style="font-size:1.5rem">${r.ok ? 'Conectado' : 'Não conectou'}</h1><p>${r.texto}</p>`);
+  });
+}
+
 // Teste manual: manda agora a situação das unidades pro Rafael (marcada como TESTE)
 app.post('/fechamento/teste', async (req, res) => {
   if (!process.env.CHECKIN_TOKEN || req.get('x-checkin-token') !== process.env.CHECKIN_TOKEN) {
@@ -1134,7 +1199,7 @@ app.post('/fechamento/teste', async (req, res) => {
 
 // Health check
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, recebemAvisos: RECEBEM_AVISOS.length, erros: ultimosErros, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, recebemAvisos: RECEBEM_AVISOS.length, avaliacoes: AVALIACOES_ATIVO ? avaliacoes.situacao() : false, erros: ultimosErros, timestamp: new Date().toISOString() });
 });
 
 // ==========================================

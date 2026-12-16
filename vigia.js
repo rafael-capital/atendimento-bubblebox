@@ -286,7 +286,7 @@ function criarVigia({ vmlavKey, portoesUrl, portoesToken, manutencao = [2502], r
     tick();
   }
 
-  return { rodada, responder, iniciar };
+  return { rodada, responder, iniciar, temAberto: () => semCompra.size > 0 };
 }
 
 module.exports = { criarVigia, ocupadasSemCompra };
