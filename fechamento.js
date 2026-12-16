@@ -170,7 +170,10 @@ function criarMonitor({ vmlavKey, enviar, log = console }) {
     tick();
   }
 
-  return { rodada, previa, iniciar };
+  // Dia (AAAA-MM-DD) da noite em que as três já foram liberadas, ou null: é o sinal do relatório do dia
+  const noiteLiberada = () => (terminou && noite ? br(new Date(noite)).toISOString().slice(0, 10) : null);
+
+  return { rodada, previa, iniciar, noiteLiberada };
 }
 
 module.exports = { criarMonitor, situacao, inicioDaNoite };

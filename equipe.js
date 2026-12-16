@@ -287,7 +287,7 @@ function criarEquipe({ vmlavKey, painelUrl, painelToken, manutencao = [2502], ia
     return 'Não consegui fechar essa resposta. Pode perguntar de um jeito mais direto?';
   }
 
-  return { conversar, confirmar, producao, situacao, chegouAviso: () => { for (const p of pendentes.values()) p.avisoDepois = true; } };
+  return { conversar, confirmar, producao, situacao, lerVendas, chegouAviso: () => { for (const p of pendentes.values()) p.avisoDepois = true; } };
 }
 
 module.exports = { criarEquipe, FERRAMENTAS };

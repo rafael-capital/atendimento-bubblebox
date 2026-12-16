@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-16-equipe-no-whatsapp';
+const VERSAO = '2026-12-16-relatorio-do-dia';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -1238,13 +1238,9 @@ const { criarAvaliacoes } = require('./avaliacoes');
 const AVALIACOES_ATIVO = process.env.AVALIACOES_ATIVO !== 'false' && !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET;
 const aprovaAvaliacoes = (pessoa) => pessoa === RECEBEM_AVISOS[0] || process.env.AVALIACOES_TODOS_APROVAM === 'true';
 // A memória fica no banco do agente, numa conversa reservada (não é de cliente): vale a linha mais nova.
-const CONVERSA_AVALIACOES = 'sistema:avaliacoes-google';
-const avaliacoes = criarAvaliacoes({
-  clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-  retorno: process.env.GOOGLE_RETORNO || 'https://agente.capitalconecta.com.br/google/retorno',
-  anotarErro,
+const memoriaReservada = (nome) => ({
   async carregar() {
-    const c = await supabase.from('conversas').select('id').eq('client_id', CONVERSA_AVALIACOES).maybeSingle();
+    const c = await supabase.from('conversas').select('id').eq('client_id', nome).maybeSingle();
     if (c.error) throw new Error(`memória: ${c.error.message}`);
     if (!c.data) return {};
     const m = await supabase.from('mensagens').select('content').eq('conversa_id', c.data.id).order('created_at', { ascending: false }).limit(1);
@@ -1252,12 +1248,18 @@ const avaliacoes = criarAvaliacoes({
     return m.data.length ? JSON.parse(m.data[0].content) : {};
   },
   async guardar(dados) {
-    const conversa = await getOrCreateConversation(CONVERSA_AVALIACOES);
+    const conversa = await getOrCreateConversation(nome);
     if (!conversa) throw new Error('memória: não abriu a conversa reservada');
     const n = await supabase.from('mensagens').insert({ conversa_id: conversa.id, role: 'humano', content: JSON.stringify(dados) }).select('id').single();
     if (n.error) throw new Error(`memória: ${n.error.message}`);
     await supabase.from('mensagens').delete().eq('conversa_id', conversa.id).neq('id', n.data.id);
   },
+});
+const avaliacoes = criarAvaliacoes({
+  clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+  retorno: process.env.GOOGLE_RETORNO || 'https://agente.capitalconecta.com.br/google/retorno',
+  anotarErro,
+  ...memoriaReservada('sistema:avaliacoes-google'),
   async perguntar(system, texto) {
     const r = await perguntarClaude({ system, messages: [{ role: 'user', content: texto }], maxTokens: 4000 });
     if (r.stop_reason === 'max_tokens') throw new Error('resposta da IA cortada');
@@ -1282,6 +1284,18 @@ if (AVALIACOES_ATIVO) {
   });
 }
 
+// ==========================================
+// RELATÓRIO DO DIA (só para o Rafael)
+// ==========================================
+// Regras em relatorio.js. Desliga com RELATORIO_ATIVO=false no Coolify.
+const { criarRelatorio } = require('./relatorio');
+const RELATORIO_ATIVO = process.env.RELATORIO_ATIVO !== 'false' && FECHAMENTO_ATIVO;
+const relatorio = criarRelatorio({
+  lerVendas: equipe.lerVendas, noiteLiberada: fechamento.noiteLiberada, ...memoriaReservada('sistema:relatorio-diario'),
+  enviar: (texto) => avisarEquipe(texto, 'relatorio', [RECEBEM_AVISOS[0]]), anotarErro,
+});
+if (RELATORIO_ATIVO) relatorio.iniciar();
+
 // Teste manual: manda agora a situação das unidades pro Rafael (marcada como TESTE)
 app.post('/fechamento/teste', async (req, res) => {
   if (!process.env.CHECKIN_TOKEN || req.get('x-checkin-token') !== process.env.CHECKIN_TOKEN) {
@@ -1296,7 +1310,7 @@ app.post('/fechamento/teste', async (req, res) => {
 
 // Health check
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, recebemAvisos: RECEBEM_AVISOS.length, equipe: EQUIPE_ATIVO, avaliacoes: AVALIACOES_ATIVO ? avaliacoes.situacao() : false, erros: ultimosErros, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, recebemAvisos: RECEBEM_AVISOS.length, equipe: EQUIPE_ATIVO, relatorio: RELATORIO_ATIVO ? { ultimoDia: relatorio.ultimo() } : false, avaliacoes: AVALIACOES_ATIVO ? avaliacoes.situacao() : false, erros: ultimosErros, timestamp: new Date().toISOString() });
 });
 
 // ==========================================
