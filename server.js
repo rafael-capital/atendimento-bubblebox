@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-16-avaliacoes-conversa';
+const VERSAO = '2026-12-16-equipe-no-whatsapp';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -709,37 +709,9 @@ app.post('/waha/webhook', async (req, res) => {
     // Status do WhatsApp, grupos e canais não são clientes: o agente não responde
     if (naoECliente(clientId)) return;
 
-    // Comandos do dono (PAUSAR / RETOMAR / STATUS CHECKIN), vindos do WhatsApp do Rafael
-    const comando = comandoCheckin(messageBody);
-    if (comando && await ehODono(clientId)) {
-      await enviarWhatsApp(clientId, await controlarCheckin(comando), { ignorarControle: true });
-      return;
-    }
-
-    // Aprovação ou ajuste da resposta a uma avaliação do Google
-    const aprovador = AVALIACOES_ATIVO && messageBody && await quemRecebeAvisos(clientId);
-    if (aprovador && aprovaAvaliacoes(aprovador)) {
-      const r = await avaliacoes.responder(messageBody, p.replyTo && p.replyTo.body, { quem: aprovador.nome, outroAviso: vigia.temAberto() });
-      if (r) {
-        for (const t of [].concat(r.resposta)) await enviarWhatsApp(clientId, t, { ignorarControle: true });
-        const outros = RECEBEM_AVISOS.filter((x) => x !== aprovador);
-        if (r.paraOsOutros && outros.length) await avisarEquipe(r.paraOsOutros, 'avaliacoes', outros);
-        return;
-      }
-    }
-
-    // Resposta a um aviso de máquina ocupada sem compra ("fui eu"), de quem recebe os avisos
-    const daEquipe = messageBody && await quemRecebeAvisos(clientId);
-    if (daEquipe) {
-      const resposta = await vigia.responder(messageBody, p.replyTo && p.replyTo.body, async (system, texto) =>
-        textoDa(await perguntarClaude({ system, messages: [{ role: 'user', content: texto }], maxTokens: 2000 })));
-      if (resposta) {
-        await enviarWhatsApp(clientId, resposta, { ignorarControle: true });
-        const outros = RECEBEM_AVISOS.filter((x) => x !== daEquipe);
-        if (outros.length) await avisarEquipe(`ℹ️ *${daEquipe.nome}* respondeu ao aviso de máquina ocupada:\n"${messageBody.slice(0, 300)}"`, 'vigia', outros);
-        return;
-      }
-    }
+    // Rafael e Nathalia: caminho próprio. Sem a mensagem achada no WhatsApp, ninguém passa por eles.
+    const daEquipe = await quemRecebeAvisos(clientId);
+    if (daEquipe) return void naVezDe(daEquipe, () => atenderEquipe(daEquipe, clientId, p, messageBody));
 
     console.log(`[WAHA] Message from ${clientId}: ${messageBody}`);
 
@@ -771,6 +743,114 @@ app.post('/waha/webhook', async (req, res) => {
     }
   }
 });
+
+// ==========================================
+// MENSAGENS DO RAFAEL E DA NATHALIA
+// ==========================================
+// O endereço do webhook é público e o WAHA não assina o que manda: qualquer um poderia se passar por eles
+// e fechar uma loja ou publicar no Google. Por isso a mensagem só vale se existir na conversa, no WAHA.
+const usadas = new Map(); // id da mensagem -> expira; cada uma vale uma vez só
+const codigoDaMensagem = (id) => String((id && id._serialized) || id || '').split('_').pop();
+const ESPERA_CONFERIR_MS = Number(process.env.ESPERA_CONFERIR_MS || 1000);
+async function mensagemVerdadeira(clientId, p) {
+  const codigo = codigoDaMensagem(p.id);
+  if (codigo.length < 8) return false;
+  for (let i = 0; i < 4; i++) { // o WAHA pode avisar um instante antes de guardar
+    if (i) await new Promise((r) => setTimeout(r, ESPERA_CONFERIR_MS));
+    try {
+      const r = await fetch(`${process.env.WAHA_API_URL}/api/${encodeURIComponent(sessaoWaha())}/chats/${encodeURIComponent(clientId)}/messages?limit=30&downloadMedia=false`,
+        { headers: { Accept: 'application/json', 'X-Api-Key': process.env.WAHA_API_KEY || '' }, signal: AbortSignal.timeout(15000) });
+      const lista = await r.json();
+      const m = Array.isArray(lista) && lista.find((x) => codigoDaMensagem(x.id) === codigo);
+      if (!m) continue;
+      if (m.fromMe || (m.body || '') !== (p.body || '') || Math.abs(Date.now() / 1000 - m.timestamp) > 15 * 60) return false;
+      for (const [k, v] of usadas) if (v < Date.now()) usadas.delete(k);
+      if (usadas.has(codigo)) return false;
+      usadas.set(codigo, Date.now() + 60 * 60e3);
+      return true;
+    } catch (err) { console.error('⚠️  Conferência da mensagem:', err.message); }
+  }
+  return false;
+}
+
+// Uma mensagem de cada vez por pessoa, na ordem em que chegaram
+const vezes = new Map();
+function naVezDe(pessoa, fn) {
+  const p = (vezes.get(pessoa.telefone) || Promise.resolve()).then(fn).catch((err) => { console.error('❌ Equipe:', err); anotarErro('equipe', err); });
+  vezes.set(pessoa.telefone, p);
+  return p;
+}
+
+// Só estes dois números dão ordens e consultam a produção. Fixo aqui de propósito (pedido do Rafael em 16/12/2026):
+// incluir alguém em AVISOS_TAMBEM não dá este acesso.
+const EQUIPE_FIXA = ['5515981764442', '554198242119'];
+
+async function atenderEquipe(pessoa, clientId, p, texto) {
+  const responder = (t) => enviarWhatsApp(clientId, t, { ignorarControle: true });
+  if (!(await mensagemVerdadeira(clientId, p))) {
+    console.warn('[Equipe] mensagem não encontrada no WhatsApp: ignorada');
+    anotarErro('equipe', 'mensagem em nome da equipe não confirmada no WhatsApp (ignorada)');
+    return;
+  }
+  const outros = RECEBEM_AVISOS.filter((x) => x !== pessoa);
+  const citada = p.replyTo && p.replyTo.body;
+  if (!texto) return responder('Por aqui eu só leio texto. Pode escrever?');
+
+  // Comandos do dono (PAUSAR / RETOMAR / STATUS CHECKIN)
+  const comando = comandoCheckin(texto);
+  if (comando && pessoa === RECEBEM_AVISOS[0]) return responder(await controlarCheckin(comando));
+
+  const podeMandar = EQUIPE_ATIVO && EQUIPE_FIXA.includes(pessoa.telefone);
+  const guardar = async (role, t) => { const c = await getOrCreateConversation(clientId); if (c) await saveMessage(c.id, role, t); return c; };
+
+  // Confirmação de uma ordem (feche, reinicie). Citando outra mensagem, o "ok" não é para a ordem.
+  if (podeMandar && (!citada || citada.includes('responda *confirmo*'))) {
+    const c = equipe.confirmar(pessoa, texto);
+    if (c) {
+      await responder(c.resposta);
+      await guardar('user', texto);
+      const fim = c.executar ? await c.executar() : null;
+      if (fim) await responder(fim);
+      await guardar('assistant', fim || c.resposta);
+      return;
+    }
+  }
+
+  // Aprovação ou ajuste da resposta a uma avaliação do Google
+  if (AVALIACOES_ATIVO && aprovaAvaliacoes(pessoa)) {
+    const r = await avaliacoes.responder(texto, citada, { quem: pessoa.nome, outroAviso: vigia.temAberto() });
+    if (r) {
+      for (const t of [].concat(r.resposta)) await responder(t);
+      if (r.paraOsOutros && outros.length) await avisarEquipe(r.paraOsOutros, 'avaliacoes', outros);
+      return;
+    }
+  }
+
+  // Resposta a um aviso de máquina ocupada sem compra ("fui eu")
+  const resposta = await vigia.responder(texto, citada, async (system, t) =>
+    textoDa(await perguntarClaude({ system, messages: [{ role: 'user', content: t }], maxTokens: 2000 })));
+  if (resposta) {
+    await responder(resposta);
+    if (outros.length) await avisarEquipe(`ℹ️ *${pessoa.nome}* respondeu ao aviso de máquina ocupada:\n"${texto.slice(0, 300)}"`, 'vigia', outros);
+    return;
+  }
+  if (!podeMandar) return receberDoCliente(clientId, texto);
+
+  // Perguntas e ordens
+  try {
+    const conversa = await guardar('user', citada ? `[citando: "${citada.slice(0, 500)}"]\n${texto}` : texto);
+    const recentes = (conversa ? await loadMessages(conversa.id, 14) : []).filter((m) => m.content && Date.now() - Date.parse(m.created_at) < 12 * 3600e3)
+      .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: String(m.content) }));
+    while (recentes.length && recentes[0].role !== 'user') recentes.shift();
+    const historico = recentes.length && recentes[recentes.length - 1].role === 'user' ? recentes : [{ role: 'user', content: texto }];
+    const t = await equipe.conversar(pessoa, historico);
+    await responder(t);
+    await guardar('assistant', t);
+  } catch (err) {
+    console.error('❌ Equipe:', err.message); anotarErro('equipe', err);
+    await responder('Tive um problema para responder agora. Pode repetir em instantes? Nenhuma ordem foi executada.');
+  }
+}
 
 // ==========================================
 // RAFAEL ASSUME A CONVERSA
@@ -935,7 +1015,6 @@ async function quemRecebeAvisos(clientId) {
   }
   return null;
 }
-const ehODono = async (clientId) => (await quemRecebeAvisos(clientId)) === RECEBEM_AVISOS[0];
 
 async function controlarCheckin(acao) {
   try {
@@ -1104,7 +1183,9 @@ async function enviarAviso(pessoa, texto, onde) {
 
 // Falhou para todos: lança erro, e o monitor tenta de novo na próxima rodada.
 // Falhou só para alguns: insiste só com eles, para os outros não receberem repetido.
+let aoAvisar = () => {}; // uma ordem esperando confirmação precisa saber que chegou outro aviso no meio
 async function avisarEquipe(texto, onde = 'fechamento', pessoas = RECEBEM_AVISOS) {
+  aoAvisar();
   const faltam = [];
   for (const x of pessoas) if (!(await enviarAviso(x, texto, onde))) faltam.push(x);
   if (faltam.length === pessoas.length) throw new Error('aviso não enviado; tento de novo na próxima rodada');
@@ -1131,6 +1212,22 @@ const vigia = criarVigia({
   enviar: (texto) => avisarEquipe(texto, 'vigia'), anotarErro,
 });
 if (VIGIA_ATIVO) vigia.iniciar();
+
+// ==========================================
+// PERGUNTAS E ORDENS DA EQUIPE
+// ==========================================
+// Regras em equipe.js; quem entra aqui é decidido em atenderEquipe. As ordens vão assinadas para o painel da Bubble.
+const { criarEquipe } = require('./equipe');
+const EQUIPE_ATIVO = process.env.EQUIPE_ATIVO !== 'false' && !!process.env.EQUIPE_TOKEN && !!process.env.PORTOES_URL && !!VMLAV_KEY && !!process.env.WAHA_API_URL;
+const equipe = criarEquipe({
+  vmlavKey: VMLAV_KEY, painelUrl: process.env.PORTOES_URL, painelToken: process.env.EQUIPE_TOKEN,
+  manutencao: (process.env.MAQUINAS_EM_MANUTENCAO || '2502').split(',').map(Number),
+  ia: ({ system, messages, tools }) => perguntarClaude({ system, messages, tools, maxTokens: 6000 }),
+  constituicao: () => getConstituicao() || 'A base de conhecimento está vazia.',
+  avisarOutros: async (pessoa, texto) => { const outros = RECEBEM_AVISOS.filter((x) => x !== pessoa); if (outros.length) await avisarEquipe(texto, 'equipe', outros); },
+  anotarErro,
+});
+aoAvisar = equipe.chegouAviso;
 
 // ==========================================
 // AVALIAÇÕES DO GOOGLE
@@ -1199,7 +1296,7 @@ app.post('/fechamento/teste', async (req, res) => {
 
 // Health check
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, recebemAvisos: RECEBEM_AVISOS.length, avaliacoes: AVALIACOES_ATIVO ? avaliacoes.situacao() : false, erros: ultimosErros, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', agent: 'Super Bubble', versao: VERSAO, modelo: AI_MODEL, painel: !!PAINEL_URL, sessao: sessaoWaha(), fechamento: FECHAMENTO_ATIVO, vigia: VIGIA_ATIVO, portoes: !!process.env.PORTOES_URL, recebemAvisos: RECEBEM_AVISOS.length, equipe: EQUIPE_ATIVO, avaliacoes: AVALIACOES_ATIVO ? avaliacoes.situacao() : false, erros: ultimosErros, timestamp: new Date().toISOString() });
 });
 
 // ==========================================

@@ -324,7 +324,7 @@ function criarAvaliacoes({ clientId, clientSecret, retorno, carregar, guardar, p
             + '"conferir": ele quer saber se avaliações já foram respondidas, quais faltam ou a situação delas ("verifique se eu já não respondi estas avaliações", "já respondi essas?");\n'
             + '"reenviar": ele quer receber ou ver de novo os avisos ou os textos sugeridos ("manda de novo", "me mostra a 1");\n'
             + '"duvida": parece ser sobre as avaliações esperando, mas não dá para ter certeza do que ele quer;\n'
-            + '"outro": qualquer outro assunto (máquinas, totem, "fui eu", STATUS CHECKIN, preços, agradecimento, pedido do link para avaliar).\n'
+            + '"outro": qualquer outro assunto (máquinas, totem, ordem para fechar loja ou reiniciar aparelho, faturamento, vendas, "fui eu", STATUS CHECKIN, preços, agradecimento, pedido do link para avaliar).\n'
             + 'Só o número de uma avaliação, sem mais nada, é "reenviar".\n'
             + 'numeros: os números das avaliações a que ele se refere, se ele disser número, nome do cliente ou unidade; senão lista vazia.\n'
             + 'Responda só com JSON: {"intencao":"...","numeros":[]}',
