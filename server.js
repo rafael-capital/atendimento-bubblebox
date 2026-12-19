@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-19-lavadora1-centro-volta';
+const VERSAO = '2026-12-19-nathalia-igual-rafael';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -784,6 +784,8 @@ function naVezDe(pessoa, fn) {
 // Só estes dois números dão ordens e consultam a produção. Fixo aqui de propósito (pedido do Rafael em 16/12/2026):
 // incluir alguém em AVISOS_TAMBEM não dá este acesso.
 const EQUIPE_FIXA = ['5515981764442', '554198242119'];
+// Rafael e Nathalia têm as mesmas funções (pedido do Rafael em 19/12/2026).
+const temTudo = (pessoa) => !!pessoa && (pessoa === RECEBEM_AVISOS[0] || EQUIPE_FIXA.includes(pessoa.telefone));
 
 async function atenderEquipe(pessoa, clientId, p, texto) {
   const responder = (t) => enviarWhatsApp(clientId, t, { ignorarControle: true });
@@ -798,7 +800,7 @@ async function atenderEquipe(pessoa, clientId, p, texto) {
 
   // Comandos do dono (PAUSAR / RETOMAR / STATUS CHECKIN)
   const comando = comandoCheckin(texto);
-  if (comando && pessoa === RECEBEM_AVISOS[0]) return responder(await controlarCheckin(comando));
+  if (comando && temTudo(pessoa)) return responder(await controlarCheckin(comando));
 
   const podeMandar = EQUIPE_ATIVO && EQUIPE_FIXA.includes(pessoa.telefone);
   const guardar = async (role, t) => { const c = await getOrCreateConversation(clientId); if (c) await saveMessage(c.id, role, t); return c; };
@@ -984,7 +986,7 @@ const N8N_CHECKIN_CONTROLE = 'https://auto.prosa.app.br/webhook/checkin-controle
 
 // Quem recebe os avisos (transferência de cliente, fechamento, vigia das lojas): o Rafael e os
 // números de AVISOS_TAMBEM, no formato "Nome:5541999999999,Outro:55...".
-// Comandos de check-in continuam só do Rafael.
+// Rafael e Nathalia (EQUIPE_FIXA) têm as mesmas funções: check-in, aprovar avaliações, relatório do dia.
 const RECEBEM_AVISOS = [{ nome: 'Rafael', telefone: DONO_TELEFONE },
   ...(process.env.AVISOS_TAMBEM || '').split(',').map((x) => x.split(':').map((y) => y.trim()))
     .filter(([nome, tel]) => nome && /^\d{12,13}$/.test(tel || '')).map(([nome, telefone]) => ({ nome, telefone }))];
@@ -1232,11 +1234,11 @@ aoAvisar = equipe.chegouAviso;
 // ==========================================
 // AVALIAÇÕES DO GOOGLE
 // ==========================================
-// Regras em avaliacoes.js. Todos da lista recebem; só o Rafael aprova (AVALIACOES_TODOS_APROVAM=true libera os outros).
+// Regras em avaliacoes.js. Todos da lista recebem; Rafael e Nathalia aprovam (AVALIACOES_TODOS_APROVAM=true libera os outros).
 // Para conectar: abrir /google/autorizar e clicar em Permitir com a conta da Bubble Box.
 const { criarAvaliacoes } = require('./avaliacoes');
 const AVALIACOES_ATIVO = process.env.AVALIACOES_ATIVO !== 'false' && !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET;
-const aprovaAvaliacoes = (pessoa) => pessoa === RECEBEM_AVISOS[0] || process.env.AVALIACOES_TODOS_APROVAM === 'true';
+const aprovaAvaliacoes = (pessoa) => temTudo(pessoa) || process.env.AVALIACOES_TODOS_APROVAM === 'true';
 // A memória fica no banco do agente, numa conversa reservada (não é de cliente): vale a linha mais nova.
 const memoriaReservada = (nome) => ({
   async carregar() {
@@ -1285,14 +1287,14 @@ if (AVALIACOES_ATIVO) {
 }
 
 // ==========================================
-// RELATÓRIO DO DIA (só para o Rafael)
+// RELATÓRIO DO DIA (Rafael e Nathalia)
 // ==========================================
 // Regras em relatorio.js. Desliga com RELATORIO_ATIVO=false no Coolify.
 const { criarRelatorio } = require('./relatorio');
 const RELATORIO_ATIVO = process.env.RELATORIO_ATIVO !== 'false' && FECHAMENTO_ATIVO;
 const relatorio = criarRelatorio({
   lerVendas: equipe.lerVendas, noiteLiberada: fechamento.noiteLiberada, ...memoriaReservada('sistema:relatorio-diario'),
-  enviar: (texto) => avisarEquipe(texto, 'relatorio', [RECEBEM_AVISOS[0]]), anotarErro,
+  enviar: (texto) => avisarEquipe(texto, 'relatorio', RECEBEM_AVISOS.filter(temTudo)), anotarErro,
 });
 if (RELATORIO_ATIVO) relatorio.iniciar();
 

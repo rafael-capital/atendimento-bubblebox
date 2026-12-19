@@ -412,7 +412,7 @@ function criarAvaliacoes({ clientId, clientSecret, retorno, carregar, guardar, p
       }
       const p = alvo[0];
       try {
-        p.rascunho = await escrever(`Avaliação:\n${ficha(p)}\n\nResposta atual:\n${p.rascunho || '(nenhuma ainda)'}\n\nO Rafael pediu este ajuste:\n${texto}\n\n`
+        p.rascunho = await escrever(`Avaliação:\n${ficha(p)}\n\nResposta atual:\n${p.rascunho || '(nenhuma ainda)'}\n\n${quem || 'O Rafael'} pediu este ajuste:\n${texto}\n\n`
           + 'Reescreva aplicando o pedido e mantenha o resto. Se ele ditou o texto pronto, use as palavras dele e corrija só erros de digitação.');
       } catch (err) {
         anotarErro('avaliacoes ajuste', err);
@@ -420,7 +420,10 @@ function criarAvaliacoes({ clientId, clientSecret, retorno, carregar, guardar, p
       }
       await salvar();
       lembrar([p.numero]);
-      return { resposta: `✍️ *Avaliação nº ${p.numero}: ${p.cliente || 'Cliente'}, ${p.loja}*\n\n${bloco(p)}\n\nResponda *ok* para publicar ou me diga o que mais mudar.` };
+      const ajustada = `✍️ *Avaliação nº ${p.numero}: ${p.cliente || 'Cliente'}, ${p.loja}*\n\n${bloco(p)}`;
+      return { resposta: `${ajustada}\n\nResponda *ok* para publicar ou me diga o que mais mudar.`,
+        // Quem também aprova precisa ver a versão nova antes de dar ok
+        paraOsOutros: `${quem || 'Alguém'} pediu um ajuste. Versão atual:\n\n${ajustada}\n\nPara publicar esta versão, responda *ok ${p.numero}*.` };
     });
   }
   // Depois de resolver uma, pergunta pelas outras. Um "ok" de agradecimento não pode publicar nada sem dizer qual.
