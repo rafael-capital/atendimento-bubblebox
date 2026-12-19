@@ -59,7 +59,7 @@ Regras:
 }
 
 /** `ia({ system, messages, tools })` devolve a resposta do Claude; `historico`/`anotar` são a memória da conversa. */
-function criarEquipe({ vmlavKey, painelUrl, painelToken, manutencao = [2502], ia, constituicao, avisarOutros = async () => {}, anotarErro = () => {}, log = console, buscar = (...a) => fetch(...a), agora = () => new Date() }) {
+function criarEquipe({ vmlavKey, painelUrl, painelToken, manutencao = [], ia, constituicao, avisarOutros = async () => {}, anotarErro = () => {}, log = console, buscar = (...a) => fetch(...a), agora = () => new Date() }) {
   const pendentes = new Map(); // telefone -> { ordens, em, avisoDepois }
 
   async function vmlav(caminho) {

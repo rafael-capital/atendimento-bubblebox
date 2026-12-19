@@ -9,7 +9,7 @@
 // - aviso por unidade, não por máquina; lavagem pendente mostra quando o ciclo termina;
 //   cliente que compra secagem depois da lavagem gera uma atualização da previsão;
 // - segue monitorando até as 3 unidades serem liberadas.
-// A Lavadora 1 do Centro está desconectada: não gera venda, então não entra na conta.
+// Máquina desconectada não gera venda, então não entra na conta.
 
 const VMLAV_API = 'https://apps.vmhub.vmtecnologia.io/vmlav/api/externa/v1';
 const UNIDADES = { 448: 'Centro', 1761: 'Jardim Simus', 2739: 'Vila Olímpia' };

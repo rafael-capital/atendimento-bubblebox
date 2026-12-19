@@ -17,7 +17,6 @@ Funcionamento padrão: o cliente mede as roupas no cesto, escolhe o ciclo na má
 - **Lavagem:** R$ 18,00
 - **Secagem:** R$ 18,00
 - **Wi-Fi:** Rede BUBBLEBOX / Senha: BUBBLEBOX1
-- **Máquina 1:** com defeito, desconectada, aguardando manutenção (desde 12/2026). Não conte com ela: se o cliente perguntar ou o status mostrar a máquina 1 desconectada, explique que ela está em manutenção e indique as outras máquinas da unidade.
 
 ### Unidade 2 — Jardim Simus
 - **Endereço:** Av. Américo Figueiredo, 1979, térreo, Jardim Simus, Sorocaba - SP, 18055-131

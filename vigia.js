@@ -60,7 +60,7 @@ function ocupadasSemCompra(estados, vendas, agora) {
   });
 }
 
-function criarVigia({ vmlavKey, portoesUrl, portoesToken, manutencao = [2502], reiniciarTotem, enviar, anotarErro = () => {}, log = console }) {
+function criarVigia({ vmlavKey, portoesUrl, portoesToken, manutencao = [], reiniciarTotem, enviar, anotarErro = () => {}, log = console }) {
   let avisados = new Set();   // problemas em andamento que o Rafael já sabe
   let primeira = true;        // acabou de ligar: máquina parada há mais tempo já foi avisada antes do reinício
   const rfForaDesde = {};     // idLavanderia -> primeira leitura desconectada

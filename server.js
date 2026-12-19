@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-16-relatorio-do-dia';
+const VERSAO = '2026-12-19-lavadora1-centro-volta';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -1208,7 +1208,7 @@ const { criarVigia } = require('./vigia');
 const VIGIA_ATIVO = process.env.VIGIA_ATIVO !== 'false' && !!VMLAV_KEY && !!(PAINEL_URL || process.env.WAHA_API_URL);
 const vigia = criarVigia({
   vmlavKey: VMLAV_KEY, portoesUrl: process.env.PORTOES_URL, portoesToken: process.env.AVISOS_TOKEN,
-  manutencao: (process.env.MAQUINAS_EM_MANUTENCAO || '2502').split(',').map(Number), // Lavadora 1 do Centro
+  manutencao: (process.env.MAQUINAS_EM_MANUTENCAO || '').split(',').map(Number).filter(Boolean), // ids da VMLav; vazio = nenhuma
   enviar: (texto) => avisarEquipe(texto, 'vigia'), anotarErro,
 });
 if (VIGIA_ATIVO) vigia.iniciar();
@@ -1221,7 +1221,7 @@ const { criarEquipe } = require('./equipe');
 const EQUIPE_ATIVO = process.env.EQUIPE_ATIVO !== 'false' && !!process.env.EQUIPE_TOKEN && !!process.env.PORTOES_URL && !!VMLAV_KEY && !!process.env.WAHA_API_URL;
 const equipe = criarEquipe({
   vmlavKey: VMLAV_KEY, painelUrl: process.env.PORTOES_URL, painelToken: process.env.EQUIPE_TOKEN,
-  manutencao: (process.env.MAQUINAS_EM_MANUTENCAO || '2502').split(',').map(Number),
+  manutencao: (process.env.MAQUINAS_EM_MANUTENCAO || '').split(',').map(Number).filter(Boolean),
   ia: ({ system, messages, tools }) => perguntarClaude({ system, messages, tools, maxTokens: 6000 }),
   constituicao: () => getConstituicao() || 'A base de conhecimento está vazia.',
   avisarOutros: async (pessoa, texto) => { const outros = RECEBEM_AVISOS.filter((x) => x !== pessoa); if (outros.length) await avisarEquipe(texto, 'equipe', outros); },
