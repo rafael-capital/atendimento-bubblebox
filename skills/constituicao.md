@@ -19,8 +19,8 @@ Funcionamento padrão: o cliente mede as roupas no cesto, escolhe o ciclo na má
 - **Wi-Fi:** Rede BUBBLEBOX / Senha: BUBBLEBOX1
 
 ### Unidade 2 — Jardim Simus
-> ⚠️ **FECHADA TEMPORARIAMENTE (desde 25/12/2026) por problemas técnicos.** Ainda não há data de reabertura: não informe previsão nem detalhe o problema. Não convide o cliente a ir lá.
-> Para quem quiser lavar agora: indique a unidade **Centro** (R. da Penha, 1233) ou a **Vila Olímpia** (Av. Itavuvu, 339), com o mesmo preço.
+> ⚠️ **Aberta, mas por enquanto só aceita PIX.** A maquininha de cartão estragou e uma nova está a caminho (sem data certa de chegada: não informe previsão). Cartão de crédito e débito não funcionam nesta unidade até lá.
+> Sempre que o cliente falar do Simus (ir lá, preço, pagamento, máquina livre), avise que lá o pagamento é só no PIX. Quem quiser pagar com cartão pode ir ao **Centro** (R. da Penha, 1233) ou à **Vila Olímpia** (Av. Itavuvu, 339), com o mesmo preço.
 - **Endereço:** Av. Américo Figueiredo, 1979, térreo, Jardim Simus, Sorocaba - SP, 18055-131
 - **Lavagem:** R$ 18,00
 - **Secagem:** R$ 18,00
@@ -133,6 +133,8 @@ Para fechar um plano, o cliente é transferido para um atendente humano que fina
 - PIX
 
 **Não aceitamos dinheiro.**
+
+**Exceção temporária:** no **Jardim Simus**, só PIX até chegar a maquininha nova (a antiga estragou). Centro e Vila Olímpia aceitam cartão e PIX normalmente.
 
 ---
 

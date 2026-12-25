@@ -37,7 +37,7 @@ function perguntarClaude({ system, messages, tools, maxTokens }) {
   });
 }
 const textoDa = (r) => r.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-const VERSAO = '2026-12-25-simus-fechada';
+const VERSAO = '2026-12-26-simus-so-pix';
 
 // Últimos erros (aparecem no /health) — pra investigar falha que só acontece no servidor
 const ultimosErros = [];
@@ -131,9 +131,7 @@ const UNIDADES = {
 // aparecem "livres" e ele mandaria o cliente ir lá). Para fechar, inclua a linha da unidade, ex.:
 //   '3': 'UNIDADE FECHADA TEMPORARIAMENTE (motivo...). NÃO diga que há máquina livre. Indique o Jardim Simus ou o Centro.',
 // Para reabrir, apague a linha. (Vila Olímpia reaberta após a porta de rolo travada de 26/11/2026.)
-const UNIDADES_FECHADAS = {
-  '2': 'UNIDADE FECHADA TEMPORARIAMENTE (problemas técnicos, desde 25/12/2026; sem data de reabertura). NÃO diga que há máquina livre nem convide o cliente a ir lá. Indique o Centro ou a Vila Olímpia.',
-};
+const UNIDADES_FECHADAS = {}; // Jardim Simus reaberta em 26/12/2026 (fechou em 25/12 por problemas técnicos)
 
 // Aliases para o modelo encontrar a unidade pelo nome
 const ALIASES = {
